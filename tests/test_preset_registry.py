@@ -526,6 +526,7 @@ def test_bundled_registry_offers_only_current_profiles_and_presets() -> None:
         "public-web-paper@17",
         "public-web-paper@18",
         "public-web-paper@19",
+        "public-web-paper@20",
     ]
     assert public.data["renderer"] == {"name": "compose", "revision": "13"}
     assert load_profile("vps-server@14").data["renderer"] == {"name": "compose", "revision": "16"}
@@ -637,6 +638,60 @@ def test_public_web_paper_19_pins_2400_rc1_on_paper_26_3() -> None:
         "b2d24a0abe99f481b35504b119e35ac721013f59d9c670aa9a4d05814a81617b"
     )
     for role in ("minecraft-image", "caddy-image"):
+        assert artifacts[role] == old_artifacts[role]
+
+    contract = preset.data["scratch_runtime_contract"]
+    assert contract["source_commit"] == "0ae8af418d095bac734f37bfca35804810ec1cae"
+    assert contract["image_digest"] == artifacts["scratch-image"]["digest"]
+    schema = load_runtime_config_schema(contract)
+    assert [variant["properties"]["schema_version"]["const"] for variant in schema["oneOf"]] == [
+        1,
+        2,
+    ]
+
+
+def test_public_web_paper_20_pins_2400_0_0_final_set_2_on_paper_26_3() -> None:
+    from mc_remote_stack.scratch_contract import load_runtime_config_schema
+
+    preset = load_preset("public-web-paper@20")
+    previous = load_preset("public-web-paper@19")
+    artifacts = {item["id"]: item for item in preset.data["artifacts"]}
+    old_artifacts = {item["id"]: item for item in previous.data["artifacts"]}
+    components = {item["id"]: item for item in preset.data["components"]}
+
+    assert preset.data["requirements"]["allowed_channels"] == ["stable", "beta"]
+    assert components["bridge"]["protocol"] == "24.0.0"
+    assert components["mcremote-paper"]["protocol"] == "24.0.0"
+    assert components["paper-server"]["minecraft_version"] == "26.3"
+
+    assert artifacts["mcremote-jar"]["origin"] == (
+        "https://github.com/Naohiro2g/McRemote/releases/download/"
+        "v2400.0.0/mc-remote-2400.0.0.jar"
+    )
+    assert artifacts["mcremote-jar"]["sha256"] == (
+        "edd4ea797660af21873e89bc6d69a2281f839c5796c837d1eb01b3111e52b9fc"
+    )
+    assert artifacts["scratch-image"]["digest"] == (
+        "sha256:6efa2f782cd6e074aaad78890fc0a4d5a8cf6c8d844d04169749e2c39d17ab39"
+    )
+    assert artifacts["bridge-image"]["digest"] == (
+        "sha256:b3aa637036fdb7b95a313d653b77fddd32248e17a5422bc9dba316c8fccdb9c0"
+    )
+    assert artifacts["wirescope-zip"]["origin"] == (
+        "https://github.com/Naohiro2g/minecraft-remote-tooling/releases/download/"
+        "v2400.0.0/wirescope-app.zip"
+    )
+    assert artifacts["wirescope-zip"]["sha256"] == (
+        "09a62fc044ccd933614dc6a2cdf5c53b368202d450abd3d66680468b06268a1c"
+    )
+    assert artifacts["wirescope-manifest"]["origin"] == (
+        "https://github.com/Naohiro2g/minecraft-remote-tooling/releases/download/"
+        "v2400.0.0/wirescope-app.manifest.json"
+    )
+    assert artifacts["wirescope-manifest"]["sha256"] == (
+        "105f61b4d2c8bcac382228541c7067bcd901969574e133212ad65cd4ef537091"
+    )
+    for role in ("paper-jar", "minecraft-image", "caddy-image"):
         assert artifacts[role] == old_artifacts[role]
 
     contract = preset.data["scratch_runtime_contract"]
