@@ -57,3 +57,8 @@ available_since = "2026-11-09"
 ref = "public-web-paper@19"
 status = "active"
 available_since = "2026-11-25"
+
+[[presets]]
+ref = "public-web-paper@20"
+status = "active"
+available_since = "2026-11-29"
