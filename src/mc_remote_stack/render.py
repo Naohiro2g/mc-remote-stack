@@ -1,6 +1,7 @@
 """Render validated deployment state into deterministic runtime files."""
 
 import copy
+import gzip
 import hashlib
 import json
 import os
@@ -186,6 +187,8 @@ def _allowed_public_input_roles(lock: dict[str, Any]) -> frozenset[str]:
         roles = roles | {"unity-sandboxes"}
     if revision in DUAL_LINE_REVISIONS:
         roles = roles | {"lts-web"}
+    if revision in BEVY_WEB_REVISIONS:
+        roles = roles | {"bevy-web"}
     return roles
 
 
@@ -535,16 +538,11 @@ MAX_WIRESCOPE_ASSETS = 512
 
 
 def _safe_wirescope_asset_path(name: str) -> PurePosixPath:
-    path = PurePosixPath(name)
-    if (
-        not name
-        or "\\" in name
-        or "\x00" in name
-        or path.is_absolute()
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
-        _render_fail("wirescope_artifact_invalid", name, "WireScope asset path is unsafe")
-    return path
+    return _safe_bundle_asset_path(
+        name,
+        reason="wirescope_artifact_invalid",
+        label="WireScope",
+    )
 
 
 def _verified_wirescope_assets(
@@ -729,14 +727,15 @@ def _locked_composition_input(
 # (vps-server@14), compose@17 (vps-server@15), compose@18 (vps-server@16),
 # compose@19 (vps-server@17), compose@20 (vps-server@18), compose@21
 # (vps-server@19), compose@22 (vps-server@20), compose@23 (vps-server@21),
-# and compose@24 (vps-server@22) render the public VPS; compose@14 renders the home set.
+# compose@24 (vps-server@22), and compose@25 (vps-server@23) render the public VPS;
+# compose@14 renders the home set.
 PUBLIC_RENDERER_REVISIONS = frozenset(
-    {"13", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"}
+    {"13", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"}
 )
 SUPPORTED_RENDERER_REVISIONS = PUBLIC_RENDERER_REVISIONS | {"14"}
 # Revisions that serve the fixed /candidates/ route beside the homepage.
 CANDIDATE_ROUTE_REVISIONS = frozenset(
-    {"15", "16", "17", "18", "19", "20", "21", "22", "23", "24"}
+    {"15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"}
 )
 # Revisions that set every container clock; earlier ones stay on UTC.
 CONTAINER_TIME_ZONE = {
@@ -749,19 +748,25 @@ CONTAINER_TIME_ZONE = {
     "22": "Asia/Tokyo",
     "23": "Asia/Tokyo",
     "24": "Asia/Tokyo",
+    "25": "Asia/Tokyo",
 }
 # Revisions that serve extra Scratch/WireScope name pairs from public-routes@3.
-WEB_PAIR_REVISIONS = frozenset({"17", "18", "19", "20", "21", "22", "23", "24"})
-PER_ORIGIN_TARGET_REVISIONS = frozenset({"19", "20", "21", "22", "23", "24"})
-HEAP_ENV_REVISIONS = frozenset({"20", "21", "22", "23", "24"})
+WEB_PAIR_REVISIONS = frozenset({"17", "18", "19", "20", "21", "22", "23", "24", "25"})
+PER_ORIGIN_TARGET_REVISIONS = frozenset({"19", "20", "21", "22", "23", "24", "25"})
+HEAP_ENV_REVISIONS = frozenset({"20", "21", "22", "23", "24", "25"})
 # Revisions that give Geyser its own port over TCP and UDP. NetherNet signaling
 # needs TCP on the Geyser port, which Java already holds on 25565; earlier
 # revisions publish Geyser as UDP on the Java port number.
-GEYSER_PORT_REVISIONS = frozenset({"18", "19", "20", "21", "22", "23", "24"})
-UNITY_SANDBOX_REVISIONS = frozenset({"21", "22", "23", "24"})
-UNITY_SANDBOX_V2_REVISIONS = frozenset({"22", "23", "24"})
-UNITY_SANDBOX_V3_REVISIONS = frozenset({"24"})
-DUAL_LINE_REVISIONS = frozenset({"23", "24"})
+GEYSER_PORT_REVISIONS = frozenset({"18", "19", "20", "21", "22", "23", "24", "25"})
+UNITY_SANDBOX_REVISIONS = frozenset({"21", "22", "23", "24", "25"})
+UNITY_SANDBOX_V2_REVISIONS = frozenset({"22", "23", "24", "25"})
+UNITY_SANDBOX_V3_REVISIONS = frozenset({"24", "25"})
+DUAL_LINE_REVISIONS = frozenset({"23", "24", "25"})
+BEVY_WEB_REVISIONS = frozenset({"25"})
+MAX_BEVY_MANIFEST_BYTES = 256 * 1024
+MAX_BEVY_ASSET_COUNT = 512
+MAX_BEVY_TOTAL_BYTES = 128 * 1024 * 1024
+BEVY_PRECOMPRESS_SUFFIXES = frozenset({".wasm", ".js"})
 GEYSER_PORT = 19132
 UNITY_SANDBOX_ISOLATION_LIMITS: dict[str, Any] = {
     "mem_limit": "512m",
@@ -1049,6 +1054,350 @@ def locked_lts_web(lock: dict[str, Any]) -> dict[str, Any] | None:
             "locked lts_web bundle must contain exact Scratch, Bridge, and WireScope roles",
         )
     return {"semantic": semantic, "bundle": bundle}
+
+
+def _safe_bundle_asset_path(name: str, *, reason: str, label: str) -> PurePosixPath:
+    path = PurePosixPath(name)
+    if (
+        not name
+        or "\\" in name
+        or "\x00" in name
+        or path.is_absolute()
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        _render_fail(reason, name, f"{label} asset path is unsafe")
+    return path
+
+
+def locked_bevy_web(lock: dict[str, Any]) -> dict[str, Any] | None:
+    """Return validated Bevy web operator input from a vps-server@23+ lock, if enabled."""
+
+    operator_inputs = lock["operator_inputs"]
+    if operator_inputs != lock["render_plan"]["operator_inputs"]:
+        _render_fail(
+            "render_plan_invalid",
+            "render_plan.operator_inputs",
+            "render plan operator inputs must exactly match the lock projection",
+        )
+    matches = [item for item in operator_inputs if item["role"] == "bevy-web"]
+    if not matches:
+        return None
+    revision = lock["render_plan"]["adapter_revision"]
+    if len(matches) != 1 or revision not in BEVY_WEB_REVISIONS:
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.bevy-web",
+            "bevy-web is supported once on compose@25 and later",
+        )
+    item = matches[0]
+    semantic = item["semantic"]
+    if (
+        item["adapter"] != "bevy-web@1"
+        or item["path"] != "operator/bevy-web/bevy.toml"
+        or item["semantic_sha256"] != semantic_sha256(semantic)
+    ):
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.bevy-web",
+            "locked bevy-web adapter identity or semantic digest is invalid",
+        )
+    expected_keys = {
+        "archive_filename",
+        "archive_origin",
+        "archive_sha256",
+        "manifest_filename",
+        "manifest_origin",
+        "manifest_sha256",
+        "routes",
+    }
+    if not isinstance(semantic, dict) or set(semantic) != expected_keys:
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.bevy-web.semantic",
+            "locked bevy-web does not contain the exact required keys",
+        )
+    routes = semantic["routes"]
+    if not isinstance(routes, list) or not routes:
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.bevy-web.semantic.routes",
+            "locked bevy-web routes must be a non-empty array",
+        )
+    seen_hostnames: set[str] = set()
+    for route in routes:
+        if (
+            not isinstance(route, dict)
+            or set(route) != {"hostname", "sandbox_id"}
+            or not isinstance(route["hostname"], str)
+            or not route["hostname"]
+            or not isinstance(route["sandbox_id"], str)
+            or not route["sandbox_id"]
+            or route["hostname"] in seen_hostnames
+        ):
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.bevy-web.semantic.routes",
+                "locked bevy-web route entry is invalid or duplicated",
+            )
+        seen_hostnames.add(route["hostname"])
+    if [route["hostname"] for route in routes] != sorted(seen_hostnames):
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.bevy-web.semantic.routes",
+            "locked bevy-web routes must be sorted canonically by hostname",
+        )
+    return semantic
+
+
+def _verified_bevy_web_assets(
+    lock: dict[str, Any],
+    bevy_web: dict[str, Any],
+) -> tuple[list[tuple[str, bytes]], bytes, str]:
+    artifact_store = Path(lock["runtime"]["artifact_store"])
+    archive_filename, archive_sha256, archive_path = _verify_artifact_file(
+        artifact_store,
+        {
+            "id": "bevy-web-archive",
+            "kind": "https-file",
+            "filename": bevy_web["archive_filename"],
+            "sha256": bevy_web["archive_sha256"],
+        },
+    )
+    manifest_filename, _manifest_sha256, manifest_path = _verify_artifact_file(
+        artifact_store,
+        {
+            "id": "bevy-web-manifest",
+            "kind": "https-file",
+            "filename": bevy_web["manifest_filename"],
+            "sha256": bevy_web["manifest_sha256"],
+        },
+    )
+    if manifest_path.is_symlink() or archive_path.is_symlink():
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            manifest_path,
+            "Bevy artifact entries in the content-addressed store must not be symlinks",
+        )
+    if manifest_path.stat().st_size > MAX_BEVY_MANIFEST_BYTES:
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            manifest_path,
+            f"Bevy manifest exceeds the {MAX_BEVY_MANIFEST_BYTES}-byte limit",
+        )
+    manifest_source = manifest_path.read_bytes()
+    try:
+        manifest = json.loads(manifest_source)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            manifest_path,
+            f"Bevy manifest is not valid UTF-8 JSON: {exc}",
+        )
+    if not isinstance(manifest, dict):
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            manifest_path,
+            "Bevy manifest root must be a JSON object",
+        )
+    archive_record = manifest.get("archive")
+    asset_records = manifest.get("assets")
+    archive_size = archive_path.stat().st_size
+    if (
+        not isinstance(archive_record, dict)
+        or archive_record.get("file") != archive_filename
+        or archive_record.get("format") != "zip"
+        or archive_record.get("sha256") != archive_sha256
+        or (
+            "bytes" in archive_record
+            and (
+                isinstance(archive_record["bytes"], bool)
+                or archive_record["bytes"] != archive_size
+            )
+        )
+        or not isinstance(asset_records, list)
+        or not asset_records
+        or len(asset_records) > MAX_BEVY_ASSET_COUNT
+    ):
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            manifest_path,
+            "Bevy manifest does not match the locked archive or asset inventory shape",
+        )
+    expected_assets: dict[str, tuple[int, str]] = {}
+    declared_total_bytes = 0
+    for index, record in enumerate(asset_records):
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("path"), str)
+            or not isinstance(record.get("bytes"), int)
+            or isinstance(record.get("bytes"), bool)
+            or record["bytes"] < 0
+            or not isinstance(record.get("sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", record["sha256"]) is None
+        ):
+            _render_fail(
+                "bevy_web_artifact_invalid",
+                f"assets[{index}]",
+                "Bevy asset inventory entry is invalid",
+            )
+        safe_path = _safe_bundle_asset_path(
+            record["path"],
+            reason="bevy_web_artifact_invalid",
+            label="Bevy",
+        )
+        asset_name = safe_path.as_posix()
+        if asset_name != record["path"]:
+            _render_fail(
+                "bevy_web_artifact_invalid",
+                f"assets[{index}]",
+                "Bevy asset path must use canonical normalized POSIX form",
+            )
+        if safe_path.name.casefold() == "app-config.json":
+            _render_fail(
+                "bevy_web_artifact_invalid",
+                asset_name,
+                "app-config.json is forbidden in the Bevy Web bundle",
+            )
+        if safe_path.suffix.casefold() == ".gz":
+            _render_fail(
+                "bevy_web_artifact_invalid",
+                asset_name,
+                "pre-compressed .gz files are forbidden inside the Bevy ZIP archive",
+            )
+        if asset_name == manifest_filename or asset_name in expected_assets:
+            _render_fail(
+                "bevy_web_artifact_invalid",
+                f"assets[{index}]",
+                "Bevy asset path is duplicated or collides with the detached manifest",
+            )
+        declared_total_bytes += record["bytes"]
+        if declared_total_bytes > MAX_BEVY_TOTAL_BYTES:
+            _render_fail(
+                "bevy_web_artifact_invalid",
+                manifest_path,
+                "Bevy asset inventory exceeds the total extracted-size limit",
+            )
+        expected_assets[asset_name] = (record["bytes"], record["sha256"])
+
+    wasm_paths = sorted(name for name in expected_assets if name.casefold().endswith(".wasm"))
+    if "index.html" not in expected_assets or not wasm_paths:
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            manifest_path,
+            "Bevy Web bundle must contain index.html and at least one .wasm asset",
+        )
+
+    extracted: list[tuple[str, bytes]] = []
+    total_bytes = 0
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            infos = archive.infolist()
+            if archive.testzip() is not None:
+                _render_fail(
+                    "bevy_web_artifact_invalid",
+                    archive_path,
+                    "Bevy archive failed CRC verification",
+                )
+            observed_names: set[str] = set()
+            for info in infos:
+                unix_mode = info.external_attr >> 16
+                if unix_mode and stat.S_ISLNK(unix_mode):
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        info.filename,
+                        "symbolic links are forbidden in the Bevy archive",
+                    )
+                if info.is_dir():
+                    _safe_bundle_asset_path(
+                        info.filename.rstrip("/"),
+                        reason="bevy_web_artifact_invalid",
+                        label="Bevy",
+                    )
+                    continue
+                safe_path = _safe_bundle_asset_path(
+                    info.filename,
+                    reason="bevy_web_artifact_invalid",
+                    label="Bevy",
+                )
+                name = safe_path.as_posix()
+                if safe_path.name.casefold() == "app-config.json":
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        name,
+                        "app-config.json is forbidden in the Bevy Web bundle",
+                    )
+                if safe_path.suffix.casefold() == ".gz":
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        name,
+                        "pre-compressed .gz files are forbidden inside the Bevy ZIP archive",
+                    )
+                if name in observed_names:
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        name,
+                        "Bevy archive contains a duplicate path",
+                    )
+                observed_names.add(name)
+                expected = expected_assets.get(name)
+                if expected is None:
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        name,
+                        "Bevy archive contains an asset missing from the detached manifest",
+                    )
+                total_bytes += info.file_size
+                if total_bytes > MAX_BEVY_TOTAL_BYTES:
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        archive_path,
+                        "Bevy archive exceeds the extracted-size limit",
+                    )
+                content = archive.read(info)
+                if expected != (len(content), hashlib.sha256(content).hexdigest()):
+                    _render_fail(
+                        "bevy_web_artifact_invalid",
+                        name,
+                        "Bevy asset does not match the detached manifest",
+                    )
+                extracted.append((name, content))
+    except zipfile.BadZipFile as exc:
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            archive_path,
+            f"Bevy archive is not a valid ZIP: {exc}",
+        )
+    if {name for name, _content in extracted} != set(expected_assets):
+        _render_fail(
+            "bevy_web_artifact_invalid",
+            archive_path,
+            "Bevy archive inventory does not exactly match the detached manifest",
+        )
+    return sorted(extracted), manifest_source, wasm_paths[0]
+
+
+def _write_bevy_web_bundle(
+    staging: Path,
+    *,
+    assets: list[tuple[str, bytes]],
+    manifest_filename: str,
+    manifest_source: bytes,
+) -> list[str]:
+    paths: list[str] = []
+    for relative, content in assets:
+        output_path = f"bevy-app/{relative}"
+        _write_synced(staging / PurePosixPath(output_path), content, mode=0o644)
+        paths.append(output_path)
+        if PurePosixPath(relative).suffix.casefold() in BEVY_PRECOMPRESS_SUFFIXES:
+            gz_output_path = f"{output_path}.gz"
+            gz_content = gzip.compress(content, compresslevel=9, mtime=0)
+            _write_synced(staging / PurePosixPath(gz_output_path), gz_content, mode=0o644)
+            paths.append(gz_output_path)
+    detached_path = f"bevy-app/{manifest_filename}"
+    _write_synced(staging / PurePosixPath(detached_path), manifest_source, mode=0o644)
+    paths.append(detached_path)
+    return sorted(paths)
+
 
 PUBLIC_SERVICES = [
     {"id": "caddy", "role": "caddy-edge"},
@@ -1411,6 +1760,7 @@ def _compose_public(
     revision = lock["render_plan"]["adapter_revision"]
     dual_line = revision in DUAL_LINE_REVISIONS
     lts_web = locked_lts_web(lock) if dual_line else None
+    bevy_web = locked_bevy_web(lock) if revision in BEVY_WEB_REVISIONS else None
     unity_sandboxes = (
         locked_unity_sandboxes(lock) if revision in UNITY_SANDBOX_REVISIONS else []
     )
@@ -1544,7 +1894,25 @@ def _compose_public(
             f"compose@{revision} cannot serve extra Scratch/WireScope name pairs",
         )
     all_catalog_targets = _locked_connection_targets(lock) or []
-    local_hostnames = route_hostnames | unity_hostnames | lts_hostnames
+    bevy_hostnames: set[str] = set()
+    if bevy_web is not None:
+        _verified_bevy_web_assets(lock, bevy_web)
+        sandbox_ids = {sandbox["id"] for sandbox in unity_sandboxes}
+        for route in bevy_web["routes"]:
+            if route["sandbox_id"] not in sandbox_ids:
+                _render_fail(
+                    "render_plan_invalid",
+                    "operator_inputs.bevy-web.semantic.routes",
+                    f"bevy-web references unknown unity sandbox id {route['sandbox_id']}",
+                )
+        bevy_hostnames = {route["hostname"] for route in bevy_web["routes"]}
+        if bevy_hostnames & (route_hostnames | unity_hostnames | lts_hostnames):
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.bevy-web.semantic.routes",
+                "bevy-web hostnames must not collide with public-routes, unity-sandboxes, or lts-web hostnames",
+            )
+    local_hostnames = route_hostnames | unity_hostnames | lts_hostnames | bevy_hostnames
     if dual_line and any(
         connection_target_external(target) and connection_target_host(target) in local_hostnames
         for target in all_catalog_targets
@@ -1796,6 +2164,15 @@ def _compose_public(
                 "read_only": True,
             }
         )
+    if bevy_web is not None:
+        caddy_site_mounts.append(
+            {
+                "type": "bind",
+                "source": "./bevy-app",
+                "target": "/srv/bevy-app",
+                "read_only": True,
+            }
+        )
     extra_scratch_sites = "".join(
         f"""
 {pair["scratch"]} {{
@@ -1826,6 +2203,31 @@ def _compose_public(
                 f"\n{redirect_names} {{\n    redir https://{sandbox['hostname']}{{uri}} 302\n}}\n"
             )
     unity_sandbox_sites = "".join(unity_sandbox_sites_parts)
+    bevy_web_sites = ""
+    if bevy_web is not None:
+        bevy_web_sites = "".join(
+            f"""
+{route["hostname"]} {{
+    handle /ws/sync {{
+        reverse_proxy unity-sandbox-{route["sandbox_id"]}:8080
+    }}
+    handle /healthz {{
+        reverse_proxy unity-sandbox-{route["sandbox_id"]}:8080
+    }}
+    handle {{
+        root * /srv/bevy-app
+        @wasm path *.wasm
+        header @wasm Content-Type "application/wasm"
+        header Cache-Control "no-cache"
+        encode zstd gzip
+        file_server {{
+            precompressed gzip
+        }}
+    }}
+}}
+"""
+            for route in bevy_web["routes"]
+        )
     caddyfile = f"""# Generated by mcrctl {adapter}. Do not edit.
 {homepage_domains} {{
 {homepage_site}
@@ -1851,7 +2253,7 @@ def _compose_public(
     }}
     file_server
 }}
-{lts_caddy_sites}{unity_sandbox_sites}"""
+{lts_caddy_sites}{unity_sandbox_sites}{bevy_web_sites}"""
     include_unity_v2_options = revision in UNITY_SANDBOX_V2_REVISIONS
     unity_services = {
         f"unity-sandbox-{sandbox['id']}": _unity_sandbox_service(
@@ -2328,7 +2730,18 @@ def _stage_compose_public(
                 staging, prefix="wirescope-lts", assets=lts_assets, manifest_source=lts_manifest_source
             )
         )
-    rendered_paths = ("compose.yaml", *rendered_files, *wirescope_paths)
+    bevy_paths: list[str] = []
+    if lock["render_plan"]["adapter_revision"] in BEVY_WEB_REVISIONS:
+        bevy_web = locked_bevy_web(lock)
+        if bevy_web is not None:
+            bevy_assets, bevy_manifest_source, _ = _verified_bevy_web_assets(lock, bevy_web)
+            bevy_paths = _write_bevy_web_bundle(
+                staging,
+                assets=bevy_assets,
+                manifest_filename=bevy_web["manifest_filename"],
+                manifest_source=bevy_manifest_source,
+            )
+    rendered_paths = ("compose.yaml", *rendered_files, *wirescope_paths, *bevy_paths)
     manifest = {
         "schema_version": 1,
         "adapter": "compose",

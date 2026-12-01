@@ -32,7 +32,7 @@ def rendered_file_mode(relative: str) -> int:
     path = PurePosixPath(relative)
     if relative in _CONTAINER_FILES:
         return 0o644
-    if len(path.parts) > 1 and path.parts[0] in {"wirescope", "wirescope-lts"}:
+    if len(path.parts) > 1 and path.parts[0] in {"wirescope", "wirescope-lts", "bevy-app"}:
         return 0o644  # Contents of the verified public application bundle.
     if len(path.parts) == 3 and path.parts[:2] == ("runtime", "web-pairs") and path.suffix == ".json":
         return 0o644  # Validated public browser runtime configuration.

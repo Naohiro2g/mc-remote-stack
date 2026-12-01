@@ -302,6 +302,27 @@ def fetch_locked_artifacts(
             for artifact in lts_web.get("artifacts", [])
             if artifact["kind"] == "https-file"
         )
+    for item in lock.get("operator_inputs", []):
+        if item.get("role") == "bevy-web" and item.get("adapter") == "bevy-web@1":
+            semantic = item["semantic"]
+            raw_artifacts.extend(
+                [
+                    {
+                        "id": "bevy-web-archive",
+                        "kind": "https-file",
+                        "filename": semantic["archive_filename"],
+                        "sha256": semantic["archive_sha256"],
+                        "origin": semantic["archive_origin"],
+                    },
+                    {
+                        "id": "bevy-web-manifest",
+                        "kind": "https-file",
+                        "filename": semantic["manifest_filename"],
+                        "sha256": semantic["manifest_sha256"],
+                        "origin": semantic["manifest_origin"],
+                    },
+                ]
+            )
     artifacts: list[dict[str, Any]] = []
     seen_identities: set[tuple[str, str]] = set()
     for artifact in raw_artifacts:

@@ -231,10 +231,13 @@ def _resolve_lts_web(
     connection_targets = _operator_input_semantic(operator_inputs, "connection-targets")
     unity_sandboxes = _operator_input_semantic(operator_inputs, "unity-sandboxes")
     lts_web = _operator_input_semantic(operator_inputs, "lts-web")
+    bevy_web = _operator_input_semantic(operator_inputs, "bevy-web")
 
     used_hostnames = _public_route_hostnames(routes)
+    sandbox_ids: set[str] = set()
     if unity_sandboxes:
         for sandbox in unity_sandboxes["sandboxes"]:
+            sandbox_ids.add(sandbox["id"])
             used_hostnames.add(sandbox["hostname"])
             used_hostnames.update(sandbox["aliases"])
             used_hostnames.update(sandbox.get("redirect_aliases", []))
@@ -261,8 +264,25 @@ def _resolve_lts_web(
                 f"unknown connection target id in lts-web: {unknown_ids[0]}",
             )
 
+    bevy_hostnames: set[str] = set()
+    if bevy_web is not None:
+        for route in bevy_web["routes"]:
+            if route["sandbox_id"] not in sandbox_ids:
+                _fail(
+                    "operator_input_parse_failed",
+                    "operator_inputs.bevy-web.semantic.routes",
+                    f"unknown unity sandbox id in bevy-web: {route['sandbox_id']}",
+                )
+        bevy_hostnames = {route["hostname"] for route in bevy_web["routes"]}
+        if bevy_hostnames & (used_hostnames | lts_hostnames):
+            _fail(
+                "operator_input_parse_failed",
+                "operator_inputs.bevy-web",
+                "bevy-web hostnames must not collide with public-routes, unity-sandboxes, or lts-web hostnames",
+            )
+
     if connection_targets:
-        all_local = used_hostnames | lts_hostnames
+        all_local = used_hostnames | lts_hostnames | bevy_hostnames
         for target in connection_targets["targets"]:
             if target.get("external") is True and target["host"] in all_local:
                 _fail(

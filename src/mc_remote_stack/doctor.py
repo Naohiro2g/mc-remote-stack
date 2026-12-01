@@ -20,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from .apply import DOCKER_CONTEXT, compose_render_status
 from .render import (
+    BEVY_WEB_REVISIONS,
     CANDIDATE_ROUTE_REVISIONS,
     DUAL_LINE_REVISIONS,
     GEYSER_PORT,
@@ -34,6 +35,7 @@ from .render import (
     connection_target_external,
     connection_target_host,
     connection_target_port,
+    locked_bevy_web,
     locked_lts_web,
     locked_unity_sandboxes,
     unity_sandbox_redirect_hostnames,
@@ -116,6 +118,8 @@ class TomlDoctorResult:
     web_pair_count: int = 0
     unity_sandbox_status: str = "not-applicable"
     unity_sandbox_count: int = 0
+    bevy_web_status: str = "not-applicable"
+    bevy_web_count: int = 0
     lts_web_status: str = "not-applicable"
     external_target_status: str = "not-applicable"
     external_target_count: int = 0
@@ -562,6 +566,111 @@ def probe_unity_sandbox_redirect(
             url,
             f"cannot reach .NET sandbox redirect endpoint: {exc}",
         )
+
+
+def probe_bevy_web_wasm(
+    url: str,
+    timeout: int,
+    *,
+    opener=None,
+) -> None:
+    """Verify a Bevy WebAssembly asset serves pre-compressed gzip with application/wasm MIME."""
+
+    open_fn = _default_no_redirect_open if opener is None else opener
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/wasm,*/*;q=0.8",
+            "Accept-Encoding": "gzip",
+            "User-Agent": "mcrctl-doctor/1",
+        },
+    )
+    try:
+        with open_fn(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            headers = getattr(response, "headers", {})
+            body = response.read(65536)
+    except HTTPError as exc:
+        if 300 <= exc.code < 400:
+            _fail(
+                "doctor_bevy_web_unhealthy",
+                url,
+                f"Bevy WebAssembly endpoint unexpectedly redirected with HTTP {exc.code}",
+            )
+        _fail(
+            "doctor_bevy_web_unavailable",
+            url,
+            f"cannot fetch the public Bevy WebAssembly asset: HTTP {exc.code}",
+        )
+    except (URLError, TimeoutError, OSError) as exc:
+        _fail(
+            "doctor_bevy_web_unavailable",
+            url,
+            f"cannot fetch the public Bevy WebAssembly asset: {exc}",
+        )
+    if status != 200:
+        _fail(
+            "doctor_bevy_web_unhealthy",
+            url,
+            f"Bevy WebAssembly asset returned HTTP {status} instead of 200",
+        )
+    content_type = str(headers.get("Content-Type", "")).casefold()
+    if "application/wasm" not in content_type:
+        _fail(
+            "doctor_bevy_web_unhealthy",
+            url,
+            f"Bevy WebAssembly asset returned unexpected Content-Type: {headers.get('Content-Type')!r}",
+        )
+    encodings = {
+        token.strip().casefold()
+        for token in str(headers.get("Content-Encoding", "")).split(",")
+        if token.strip()
+    }
+    if "gzip" not in encodings:
+        _fail(
+            "doctor_bevy_web_unhealthy",
+            url,
+            "Bevy WebAssembly asset did not serve Content-Encoding: gzip when gzip was requested",
+        )
+    if not body:
+        _fail(
+            "doctor_bevy_web_unhealthy",
+            url,
+            "Bevy WebAssembly asset returned an empty response body",
+        )
+
+
+def _primary_bevy_wasm_path(output: Path, bevy_web: dict[str, Any]) -> str:
+    manifest_path = output / "bevy-app" / bevy_web["manifest_filename"]
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        _fail(
+            "doctor_bevy_web_invalid",
+            manifest_path,
+            f"cannot read canonical Bevy manifest: {exc}",
+        )
+    assets = manifest.get("assets") if isinstance(manifest, dict) else None
+    if not isinstance(assets, list):
+        _fail(
+            "doctor_bevy_web_invalid",
+            manifest_path,
+            "canonical Bevy manifest does not contain an assets list",
+        )
+    wasm_paths = sorted(
+        item["path"]
+        for item in assets
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and item["path"].casefold().endswith(".wasm")
+    )
+    if not wasm_paths:
+        _fail(
+            "doctor_bevy_web_invalid",
+            manifest_path,
+            "canonical Bevy manifest does not declare a .wasm asset",
+        )
+    return wasm_paths[0]
 
 
 def probe_scratch_runtime_config(url: str, timeout: int) -> object:
@@ -1143,6 +1252,34 @@ def _validate_canonical_composition_mounts(
                     "/srv/wirescope-lts",
                     "live WireScope LTS directory differs from the canonical one",
                 )
+        if (
+            lock["render_plan"].get("adapter_revision") in BEVY_WEB_REVISIONS
+            and locked_bevy_web(lock) is not None
+        ):
+            if output is None:
+                _fail(
+                    "doctor_composition_mount_mismatch",
+                    "/srv/bevy-app",
+                    "render output directory is required to verify Bevy web mount",
+                )
+            expected_bevy = (output / "bevy-app").resolve()
+            matching = [
+                mount
+                for mount in mounts
+                if mount.get("Destination") == "/srv/bevy-app"
+            ]
+            if (
+                len(matching) != 1
+                or matching[0].get("Type") != "bind"
+                or matching[0].get("RW") is not False
+                or not isinstance(matching[0].get("Source"), str)
+                or Path(matching[0]["Source"]).resolve() != expected_bevy
+            ):
+                _fail(
+                    "doctor_composition_mount_mismatch",
+                    "/srv/bevy-app",
+                    "live Bevy web directory differs from the canonical one",
+                )
 
 
 def _validate_container(
@@ -1473,6 +1610,7 @@ def doctor_toml_project(
     unity_ws_probe=None,
     unity_redirect_probe=None,
     unity_tcp_probe=None,
+    bevy_wasm_probe=None,
     external_target_probe=None,
 ) -> TomlDoctorResult:
     """Check one current Compose runtime without mutating host state."""
@@ -1493,6 +1631,8 @@ def doctor_toml_project(
         unity_redirect_probe = probe_unity_sandbox_redirect
     if unity_tcp_probe is None:
         unity_tcp_probe = probe_unity_sandbox_tcp_auth
+    if bevy_wasm_probe is None:
+        bevy_wasm_probe = probe_bevy_web_wasm
     if external_target_probe is None:
         external_target_probe = probe_external_mcremote_auth
 
@@ -1658,6 +1798,8 @@ def doctor_toml_project(
     wirescope_status = "not-applicable"
     unity_sandbox_status = "not-applicable"
     unity_sandboxes: list[dict[str, Any]] = []
+    bevy_web_status = "not-applicable"
+    bevy_web_count = 0
     pairs: list[dict[str, str]] = []
     web_pair_count = 0
     lts_web_status = "not-applicable"
@@ -1800,6 +1942,30 @@ def doctor_toml_project(
                             timeout,
                         )
                 unity_sandbox_status = "healthy"
+        if lock["render_plan"]["adapter_revision"] in BEVY_WEB_REVISIONS:
+            bevy_web = locked_bevy_web(lock)
+            if bevy_web is not None:
+                wasm_path = _primary_bevy_wasm_path(output, bevy_web)
+                for route in bevy_web["routes"]:
+                    hostname = route["hostname"]
+                    unity_health_probe(
+                        f"https://{hostname}/healthz",
+                        timeout=timeout,
+                    )
+                    unity_web_probe(
+                        f"https://{hostname}/",
+                        timeout=timeout,
+                    )
+                    unity_ws_probe(
+                        hostname,
+                        timeout=timeout,
+                    )
+                    bevy_wasm_probe(
+                        f"https://{hostname}/{wasm_path}",
+                        timeout=timeout,
+                    )
+                bevy_web_status = "healthy"
+                bevy_web_count = len(bevy_web["routes"])
 
     network = lock["network"]
     hello = hello_probe(
@@ -1844,6 +2010,8 @@ def doctor_toml_project(
         web_pair_count=web_pair_count,
         unity_sandbox_status=unity_sandbox_status,
         unity_sandbox_count=len(unity_sandboxes),
+        bevy_web_status=bevy_web_status,
+        bevy_web_count=bevy_web_count,
         lts_web_status=lts_web_status,
         external_target_status=external_target_status,
         external_target_count=len(external_targets),

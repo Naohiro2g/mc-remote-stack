@@ -37,6 +37,8 @@ UNITY_SANDBOXES_V3_ADAPTER = "unity-sandboxes@3"
 UNITY_SANDBOXES_PATH = "operator/unity-sandboxes/sandboxes.toml"
 LTS_WEB_ADAPTER = "lts-web@1"
 LTS_WEB_PATH = "operator/lts-web/lts.toml"
+BEVY_WEB_ADAPTER = "bevy-web@1"
+BEVY_WEB_PATH = "operator/bevy-web/bevy.toml"
 RESERVED_PUBLIC_PORTS = frozenset({80, 443, 19132})
 MAX_MOTD_SOURCE_BYTES = 4096
 MAX_MOTD_CHARACTERS = 256
@@ -46,9 +48,12 @@ MAX_NOTICE_BODY_CHARACTERS = 512
 MAX_NOTICE_HREF_CHARACTERS = 2048
 MAX_MINECRAFT_PLUGINS = 64
 MAX_UNITY_SANDBOXES = 8
+MAX_BEVY_WEB_ROUTES = 8
 MAX_LABEL_CHARACTERS = 64
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 PLUGIN_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,126}\.jar$")
+BEVY_ARCHIVE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.zip$")
+BEVY_MANIFEST_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.json$")
 SUPPORTED_ADAPTERS = frozenset(
     {
         MINECRAFT_MOTD_ADAPTER,
@@ -66,6 +71,7 @@ SUPPORTED_ADAPTERS = frozenset(
         UNITY_SANDBOXES_V2_ADAPTER,
         UNITY_SANDBOXES_V3_ADAPTER,
         LTS_WEB_ADAPTER,
+        BEVY_WEB_ADAPTER,
     }
 )
 PUBLIC_ROUTE_KEYS = frozenset(
@@ -112,6 +118,18 @@ CONNECTION_SELECTION_KEYS = frozenset({"scratch", "target_ids", "default_target"
 LTS_WEB_KEYS = frozenset(
     {"preset", "scratch", "bridge", "wirescope", "target_ids", "default_target"}
 )
+BEVY_WEB_KEYS = frozenset(
+    {
+        "archive_filename",
+        "archive_origin",
+        "archive_sha256",
+        "manifest_filename",
+        "manifest_origin",
+        "manifest_sha256",
+        "routes",
+    }
+)
+BEVY_WEB_ROUTE_KEYS = frozenset({"hostname", "sandbox_id"})
 CONNECTION_TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 DNS_NAME = re.compile(
     r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
@@ -869,6 +887,128 @@ def _parse_lts_web(path: Path, source: bytes) -> dict[str, Any]:
     }
 
 
+def _validate_https_origin(value: Any, *, path: Path, field: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > MAX_NOTICE_HREF_CHARACTERS:
+        _fail("operator_input_parse_failed", path, f"{field} must be a non-empty HTTPS URL")
+    if "secret://" in value.casefold() or "${" in value:
+        _fail(
+            "operator_input_secret_forbidden",
+            path,
+            f"{field} is a public artifact URL and must not contain secret references",
+        )
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            f"{field} must not contain whitespace or control characters",
+        )
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            f"{field} must be a credential-free HTTPS URL",
+        )
+    return value
+
+
+def _parse_bevy_web(path: Path, source: bytes) -> dict[str, Any]:
+    value = _parse_toml_document(path, source)
+    if set(value) != BEVY_WEB_KEYS:
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            "bevy-web@1 requires exactly archive_filename, archive_origin, archive_sha256, "
+            "manifest_filename, manifest_origin, manifest_sha256, and routes",
+        )
+    archive_filename = value["archive_filename"]
+    if (
+        not isinstance(archive_filename, str)
+        or BEVY_ARCHIVE_FILENAME.fullmatch(archive_filename) is None
+    ):
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            "archive_filename must be a safe .zip filename",
+        )
+    manifest_filename = value["manifest_filename"]
+    if (
+        not isinstance(manifest_filename, str)
+        or BEVY_MANIFEST_FILENAME.fullmatch(manifest_filename) is None
+    ):
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            "manifest_filename must be a safe .json filename",
+        )
+    archive_origin = _validate_https_origin(
+        value["archive_origin"], path=path, field="archive_origin"
+    )
+    manifest_origin = _validate_https_origin(
+        value["manifest_origin"], path=path, field="manifest_origin"
+    )
+    archive_sha256 = value["archive_sha256"]
+    if not isinstance(archive_sha256, str) or SHA256.fullmatch(archive_sha256) is None:
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            "archive_sha256 must be a 64-character lowercase SHA-256 hex digest",
+        )
+    manifest_sha256 = value["manifest_sha256"]
+    if not isinstance(manifest_sha256, str) or SHA256.fullmatch(manifest_sha256) is None:
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            "manifest_sha256 must be a 64-character lowercase SHA-256 hex digest",
+        )
+    routes = value["routes"]
+    if not isinstance(routes, list) or not routes or len(routes) > MAX_BEVY_WEB_ROUTES:
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            f"routes must contain 1 through {MAX_BEVY_WEB_ROUTES} entries",
+        )
+    normalized_routes: list[dict[str, str]] = []
+    seen_hostnames: set[str] = set()
+    for index, entry in enumerate(routes):
+        if not isinstance(entry, dict) or set(entry) != BEVY_WEB_ROUTE_KEYS:
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"routes[{index}] must contain exactly hostname and sandbox_id",
+            )
+        hostname = _public_dns_name(path, f"routes[{index}].hostname", entry["hostname"])
+        if hostname in seen_hostnames:
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"duplicate Bevy web hostname: {hostname}",
+            )
+        seen_hostnames.add(hostname)
+        sandbox_id = entry["sandbox_id"]
+        if not isinstance(sandbox_id, str) or UNITY_SANDBOX_ID.fullmatch(sandbox_id) is None:
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"routes[{index}].sandbox_id must match {UNITY_SANDBOX_ID.pattern}",
+            )
+        normalized_routes.append({"hostname": hostname, "sandbox_id": sandbox_id})
+    return {
+        "archive_filename": archive_filename,
+        "archive_origin": archive_origin,
+        "archive_sha256": archive_sha256,
+        "manifest_filename": manifest_filename,
+        "manifest_origin": manifest_origin,
+        "manifest_sha256": manifest_sha256,
+        "routes": sorted(normalized_routes, key=lambda item: item["hostname"]),
+    }
+
+
 def _parse_toml_document(path: Path, source: bytes) -> dict[str, Any]:
     if source.startswith(b"\xef\xbb\xbf"):
         _fail("operator_input_encoding_invalid", path, "UTF-8 BOM is forbidden")
@@ -1271,6 +1411,14 @@ def _parse_adapter(adapter: str, path: Path, relative_path: str) -> dict[str, An
                 f"{adapter} requires exact path {LTS_WEB_PATH}",
             )
         return _parse_lts_web(path, _read_source(path))
+    if adapter == BEVY_WEB_ADAPTER:
+        if relative_path != BEVY_WEB_PATH:
+            _fail(
+                "operator_input_path_invalid",
+                path,
+                f"{adapter} requires exact path {BEVY_WEB_PATH}",
+            )
+        return _parse_bevy_web(path, _read_source(path))
     if adapter == MINECRAFT_PLUGINS_ADAPTER:
         if relative_path != MINECRAFT_PLUGINS_PATH:
             _fail(

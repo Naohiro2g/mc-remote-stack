@@ -610,6 +610,9 @@
         },
         {
           "$ref": "#/$defs/ltsWebRole"
+        },
+        {
+          "$ref": "#/$defs/bevyWebRole"
         }
       ]
     },
@@ -659,6 +662,9 @@
         },
         {
           "$ref": "#/$defs/ltsWebInput"
+        },
+        {
+          "$ref": "#/$defs/bevyWebInput"
         }
       ]
     },
@@ -1900,6 +1906,22 @@
         }
       }
     },
+    "bevyWebRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "adapter", "required"],
+      "properties": {
+        "id": {
+          "const": "bevy-web"
+        },
+        "adapter": {
+          "const": "bevy-web@1"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      }
+    },
     "connectionTargetsV5Input": {
       "type": "object",
       "additionalProperties": false,
@@ -2113,6 +2135,81 @@
         },
         "presentation": {
           "$ref": "#/$defs/presentation"
+        }
+      }
+    },
+    "bevyWebInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "adapter", "path", "semantic_sha256", "semantic"],
+      "properties": {
+        "role": {
+          "const": "bevy-web"
+        },
+        "adapter": {
+          "const": "bevy-web@1"
+        },
+        "path": {
+          "const": "operator/bevy-web/bevy.toml"
+        },
+        "semantic_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "semantic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "archive_filename",
+            "archive_origin",
+            "archive_sha256",
+            "manifest_filename",
+            "manifest_origin",
+            "manifest_sha256",
+            "routes"
+          ],
+          "properties": {
+            "archive_filename": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\\.zip$"
+            },
+            "archive_origin": {
+              "$ref": "#/$defs/httpsUrl"
+            },
+            "archive_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "manifest_filename": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\\.json$"
+            },
+            "manifest_origin": {
+              "$ref": "#/$defs/httpsUrl"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "routes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["hostname", "sandbox_id"],
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  },
+                  "sandbox_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,46}$"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

@@ -1067,6 +1067,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(f"OK doctor wirescope=current handoff=cross-origin{pair_suffix}")
     if result.unity_sandbox_status == "healthy":
         print(f"OK doctor unity-sandbox=healthy count={result.unity_sandbox_count}")
+    if result.bevy_web_status == "healthy":
+        print(f"OK doctor bevy-web=healthy count={result.bevy_web_count}")
     if result.lts_web_status == "current":
         print("OK doctor lts-web=current")
     if result.external_target_status == "healthy":
