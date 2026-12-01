@@ -30,11 +30,13 @@ from .apply import (
 )
 from .artifacts import fetch_locked_artifacts
 from .doctor import doctor_toml_project, probe_protocol_hello
-from .operator_inputs import LTS_WEB_PATH, UNITY_SANDBOXES_PATH
+from .operator_inputs import BEVY_WEB_PATH, LTS_WEB_PATH, UNITY_SANDBOXES_PATH
 from .preset_registry import load_profile
 from .render import (
+    BEVY_WEB_REVISIONS,
     DUAL_LINE_REVISIONS,
     UNITY_SANDBOX_REVISIONS,
+    locked_bevy_web,
     render_toml_project,
     verify_toml_render_output,
 )
@@ -304,6 +306,7 @@ def _update_operator_input_scalar(
 OPTIONAL_OPERATOR_INPUT_PATHS = {
     "unity-sandboxes": UNITY_SANDBOXES_PATH,
     "lts-web": LTS_WEB_PATH,
+    "bevy-web": BEVY_WEB_PATH,
 }
 
 
@@ -562,6 +565,11 @@ def _validate_in_place_transition(
             allowed_additions.add("lts-web")
         if source_inputs.get("lts-web") == LTS_WEB_PATH and "lts-web" not in target_inputs:
             allowed_removals.add("lts-web")
+    if target_render["adapter_revision"] in BEVY_WEB_REVISIONS:
+        if target_inputs.get("bevy-web") == BEVY_WEB_PATH:
+            allowed_additions.add("bevy-web")
+        if source_inputs.get("bevy-web") == BEVY_WEB_PATH and "bevy-web" not in target_inputs:
+            allowed_removals.add("bevy-web")
     expected_retained = {
         role: path for role, path in source_inputs.items() if role not in allowed_removals
     }
@@ -1115,6 +1123,11 @@ def _validate_required_effective_mounts(
     }
     if lock.get("lts_web") is not None:
         required["/srv/wirescope-lts"] = (target_output / "wirescope-lts").resolve()
+    if (
+        lock["render_plan"].get("adapter_revision") in BEVY_WEB_REVISIONS
+        and locked_bevy_web(lock) is not None
+    ):
+        required["/srv/bevy-app"] = (target_output / "bevy-app").resolve()
     for target, source in required.items():
         matching = [
             item
