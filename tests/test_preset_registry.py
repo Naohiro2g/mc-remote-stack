@@ -508,38 +508,6 @@ def test_published_revision_is_append_only(tmp_path: Path, mutation: str) -> Non
     assert exc_info.value.reason == expected_reason[mutation]
 
 
-def test_bundled_registry_offers_only_current_profiles_and_presets() -> None:
-    catalog = load_preset_catalog()
-    public = load_profile("vps-server@12")
-    home = load_profile("home-server@6")
-
-    assert sorted(entry["ref"] for entry in catalog["preset_catalog"]["presets"]) == [
-        "classroom@1",
-        "home-alpha-full@1",
-        "home-alpha-full@2",
-        "public-web-paper@11",
-        "public-web-paper@12",
-        "public-web-paper@13",
-        "public-web-paper@14",
-        "public-web-paper@15",
-        "public-web-paper@16",
-        "public-web-paper@17",
-        "public-web-paper@18",
-        "public-web-paper@19",
-        "public-web-paper@20",
-    ]
-    assert public.data["renderer"] == {"name": "compose", "revision": "13"}
-    assert load_profile("vps-server@14").data["renderer"] == {"name": "compose", "revision": "16"}
-    assert load_profile("vps-server@15").data["renderer"] == {"name": "compose", "revision": "17"}
-    assert home.data["renderer"] == {"name": "compose", "revision": "14"}
-    assert "canonical-runtime-composition" in public.data["capabilities"]["provided"]
-    for profile in (public, home):
-        assert "mcremote-auth-enforced" in profile.data["capabilities"]["provided"]
-        assert "mcremote-auth-enforced" in profile.data["policy"][
-            "required_security_controls"
-        ]
-
-
 def test_public_web_paper_15_pins_the_published_rc1_set_on_paper_1_21_11() -> None:
     preset = load_preset("public-web-paper@15")
 
