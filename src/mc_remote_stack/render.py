@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from .operator_inputs import LTS_WEB_KEYS
 from .preset_registry import semantic_sha256
 from .render_modes import render_modes_equal, rendered_file_mode, set_render_modes
 from .resolver import inspect_lock, load_lock
@@ -1020,10 +1021,9 @@ def locked_lts_web(lock: dict[str, Any]) -> dict[str, Any] | None:
             "operator_inputs.lts-web",
             "locked lts-web adapter identity or semantic digest is invalid",
         )
-    expected_keys = {"preset", "scratch", "bridge", "wirescope", "target_ids", "default_target"}
     if (
         not isinstance(semantic, dict)
-        or set(semantic) != expected_keys
+        or set(semantic) - {"notices"} != LTS_WEB_KEYS
         or not isinstance(bundle, dict)
         or bundle.get("preset", {}).get("ref") != semantic["preset"]
     ):
@@ -1980,7 +1980,7 @@ def _compose_public(
                 scratch_artifact=lts_scratch_artifact,
                 contract=lts_bundle.get("scratch_runtime_contract"),
                 release_notice=lts_release_notice,
-                notices=notices,
+                notices=lts_semantic.get("notices", notices),
                 pair_specs=lts_pair_specs,
                 all_catalog_targets=all_catalog_targets,
                 scratch_image=lts_scratch_image,
