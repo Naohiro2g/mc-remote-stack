@@ -152,7 +152,6 @@ def _https_url(value: object, path: str) -> str:
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
-        or parsed.fragment
     ):
         _fail("order_schema_invalid", path, "must be a credential-free HTTPS URL")
     return text
