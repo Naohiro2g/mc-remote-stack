@@ -264,6 +264,18 @@ body = "本日の利用時間は16時までです。"
     return order, data_root
 
 
+def test_single_order_preserves_notice_link_fragment(tmp_path: Path) -> None:
+    href = "https://mc-remote.com/lts/#versions"
+    order, data_root = _fixture(
+        tmp_path, order_suffix=f'link = {{ href = "{href}", label = "最新版とLTSを見る" }}\n'
+    )
+
+    prepared = prepare_interface_deployment(order, data_root=data_root)
+
+    runtime = json.loads(prepared.files["runtime/scratch.json"])
+    assert runtime["notices"][0]["link"]["href"] == href
+
+
 def test_single_order_resolves_exact_preset_and_renders_one_target(tmp_path: Path) -> None:
     order, data_root = _fixture(tmp_path)
 

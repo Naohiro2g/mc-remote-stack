@@ -595,12 +595,11 @@ def _notice_href(path: Path, value: object, *, key: str = "notice_href") -> str:
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
-        or parsed.fragment
     ):
         _fail(
             "operator_input_parse_failed",
             path,
-            f"{key} must be one absolute HTTPS URL without credentials or fragment",
+            f"{key} must be one absolute HTTPS URL without credentials",
         )
     return href
 
@@ -827,11 +826,12 @@ def _parse_connection_targets_v5(path: Path, source: bytes) -> dict[str, Any]:
 
 def _parse_lts_web(path: Path, source: bytes) -> dict[str, Any]:
     value = _parse_toml_document(path, source)
-    if set(value) != LTS_WEB_KEYS:
+    if set(value) - {"notices"} != LTS_WEB_KEYS:
         _fail(
             "operator_input_parse_failed",
             path,
-            "lts-web@1 requires exactly preset, scratch, bridge, wirescope, target_ids, and default_target",
+            "lts-web@1 requires preset, scratch, bridge, wirescope, target_ids, and default_target, "
+            "with optional notices",
         )
     preset = value["preset"]
     if not isinstance(preset, str):
@@ -877,7 +877,7 @@ def _parse_lts_web(path: Path, source: bytes) -> dict[str, Any]:
             path,
             "default_target must occur in target_ids",
         )
-    return {
+    semantic = {
         "preset": preset,
         "scratch": scratch,
         "bridge": bridge,
@@ -885,6 +885,9 @@ def _parse_lts_web(path: Path, source: bytes) -> dict[str, Any]:
         "target_ids": list(ids),
         "default_target": default_target,
     }
+    if "notices" in value:
+        semantic["notices"] = _connection_notices_semantic(path, value["notices"])
+    return semantic
 
 
 def _validate_https_origin(value: Any, *, path: Path, field: str) -> str:

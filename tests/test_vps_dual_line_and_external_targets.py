@@ -1182,6 +1182,43 @@ def test_compose_23_production_layout_with_extra_web_pair_renders_both_v2_and_lt
     assert compose["services"]["minecraft"]["networks"]["app"]["aliases"] == ["sb.mc-remote.example"]
 
 
+def test_lts_notice_override_preserves_primary_and_beta_notices(tmp_path: Path) -> None:
+    lts_notice = {
+        "heading": "ここは LTS（2321系列）です",
+        "body": "授業や教材で同じ版を長く使うための版です。",
+        "link": {"href": "https://mc-remote.com/lts/#versions", "label": "最新版とLTSを見る"},
+    }
+    for name, lts_source in (
+        ("shared", PRODUCTION_LTS_WEB),
+        (
+            "override",
+            PRODUCTION_LTS_WEB
+            + '\n[[notices]]\n'
+            + 'heading = "ここは LTS（2321系列）です"\n'
+            + 'body = "授業や教材で同じ版を長く使うための版です。"\n'
+            + 'href = "https://mc-remote.com/lts/#versions"\n'
+            + 'label = "最新版とLTSを見る"\n',
+        ),
+    ):
+        fixture = _build_vps21_fixture(
+            tmp_path / name,
+            routes_source=PRODUCTION_ROUTES,
+            targets_source=PRODUCTION_TARGETS,
+            lts_web_source=lts_source,
+        )
+        render_toml_project(fixture.project, fixture.output, data_root=fixture.data_root)
+        runtime = fixture.output / "runtime"
+        latest = json.loads((runtime / "scratch.json").read_text(encoding="utf-8"))
+        beta = json.loads(
+            (runtime / "web-pairs/scratch-beta.mc-remote.example.json").read_text(encoding="utf-8")
+        )
+        lts = json.loads((runtime / "scratch-lts.json").read_text(encoding="utf-8"))
+        primary_notices = [{"heading": "お知らせ", "body": "production notice"}]
+        assert latest["notices"] == beta["notices"] == primary_notices
+        assert lts["notices"] == ([lts_notice] if name == "override" else primary_notices)
+        assert [latest["schema_version"], beta["schema_version"], lts["schema_version"]] == [2, 2, 1]
+
+
 def test_compose_23_external_port_and_local_port_constraints(tmp_path: Path) -> None:
     # External non-25575 port accepted on v2 primary line and attaches egress to bridge.
     ext_targets = REHEARSAL_TARGETS.replace(

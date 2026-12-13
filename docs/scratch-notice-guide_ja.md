@@ -41,7 +41,7 @@ cat "$NOTICE_REVIEW/product-notices.json"
 
 ## 2. VPS用の一時ファイルを編集する
 
-VPSの`connection-targets@3`／`connection-targets@4`では、接続先と運用者noticeが同じ入力ファイルに入ります。`vps-server@17`の`@4`には組別の`[[selections]]`もあるので、noticeだけを変更するときはその内容も維持します。接続先の設定は[組別接続先の設定手順](scratch-connection-selections-guide_ja.md)を参照してください。以下は標準pathです。orderの`operator_inputs`でroleが`connection-targets`のpathを確認し、異なる場合は読み替えます。
+VPSの`connection-targets@3`〜`@5`では、接続先と運用者noticeが同じ入力ファイルに入ります。noticeだけを変更するときは`[[targets]]`と、設定済みの`[[selections]]`を維持します。接続先の設定は[組別接続先の設定手順](scratch-connection-selections-guide_ja.md)を参照してください。以下は標準pathです。orderの`operator_inputs`でroleが`connection-targets`のpathを確認し、異なる場合は読み替えます。
 
 ```sh
 mcrctl operator check
@@ -54,7 +54,7 @@ cp "$NOTICE_INPUT" "$NOTICE_REVIEW/targets.toml"
 
 ```toml
 # [[targets]] は元のファイルの内容を維持する
-# connection-targets@4 の [[selections]] も元の内容を維持する
+# [[selections]] があれば元の内容を維持する
 
 [[notices]]
 heading = "このサーバーの利用について"
@@ -72,7 +72,9 @@ label = "変更点を見る"
 - 削除: 対象の`[[notices]]`から次のtable直前までを削除する。
 - リンクを外す: `href`と`label`を両方削除する。リンクが無いnoticeも使える。
 
-現行VPS adapterはnoticeを1〜16件受け付けます。全件削除は入力検査で失敗します。見出しとリンク文字列は64文字まで、本文は512文字までの空でない一行のテキストです。HTMLとしては表示されません。リンクは絶対HTTPS URLで、`href`と`label`を組にします。改行・制御文字、前後の空白、URL内の認証情報やfragmentは入力検査で失敗します。
+現行VPS adapterはnoticeを1〜16件受け付けます。全件削除は入力検査で失敗します。見出しとリンク文字列は64文字まで、本文は512文字までの空でない一行のテキストです。HTMLとしては表示されません。リンクは絶対HTTPS URLで、`href`と`label`を組にします。ページ内の見出しへ移動する場合はURLに`#versions`のようなフラグメントを付けられます。改行・制御文字、前後の空白、URL内の認証情報は入力検査で失敗します。
+
+最新版とLTSを併設している場合は、`operator/lts-web/lts.toml`の一時コピーの末尾に、同じ書式でLTS向けの`[[notices]]`を追加できます。最新版とその追加ホスト名（betaなど）は`targets.toml`のお知らせを表示します。LTSは`lts.toml`に`[[notices]]`があればその一覧を表示し、省略時は`targets.toml`のお知らせを共有します。現在のScratchでも、設定した日本語の文面を表示できます。
 
 ```sh
 diff -u "$NOTICE_REVIEW/targets.before.toml" "$NOTICE_REVIEW/targets.toml"
@@ -93,6 +95,8 @@ mcrctl deployment update plan \
   --replace-input "connection-targets=$NOTICE_REVIEW/targets.toml"
 ```
 
+LTS向けのファイルも編集した場合は、同じコマンドに`--replace-input "lts-web=$NOTICE_REVIEW/lts.toml"`を追加します。LTSだけを編集した場合は`lts-web`の指定だけで更新できます。
+
 planは隔離した候補projectへコピーし、入力検査とrenderを行います。plan成功後は、返されたIDに対応する候補の`operator/connection-targets/targets.toml`と`generated/runtime/scratch.json`を確認できます。
 
 ```sh
@@ -100,6 +104,8 @@ NOTICE_PLAN_ID="sha256:<planが返したID>"
 NOTICE_CANDIDATE=".mcrctl/updates/${NOTICE_PLAN_ID#sha256:}/candidate"
 cat "$NOTICE_CANDIDATE/generated/runtime/scratch.json"
 ```
+
+LTSを併設している場合は、同じ候補の`generated/runtime/scratch-lts.json`も読み、LTSに表示するお知らせを確認します。
 
 候補が決まった後で一時ファイルを再編集しても、作成済みplanの内容は変わりません。変更した場合は新しいplanを作り、そのIDを使います。適用は[VPS更新手順のplan適用](public-vps-bootstrap-guide_ja.md#5-planを適用する)へ進みます。noticeだけの変更でも、この経路はcontainerを作り直すので、停止時間を見込んで実行します。
 
