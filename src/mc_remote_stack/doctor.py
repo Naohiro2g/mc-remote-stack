@@ -29,6 +29,7 @@ from .render import (
     SUPPORTED_RENDERER_REVISIONS,
     UNITY_SANDBOX_REVISIONS,
     UNITY_SANDBOX_V3_REVISIONS,
+    WS_SYNC_ORIGIN_GUARD_REVISIONS,
     RenderContractError,
     _locked_connection_input,
     _locked_public_routes,
@@ -530,6 +531,72 @@ def probe_unity_sandbox_ws_sync(
             "doctor_unity_sandbox_ws_unavailable",
             ws_url,
             f"cannot establish WebSocket /ws/sync connection: {exc}",
+        )
+
+
+def probe_unity_sandbox_ws_sync_rejected(
+    hostname: str,
+    timeout: int,
+    *,
+    origin: str | None,
+    tls_connector=None,
+) -> None:
+    """Verify wss://<hostname>/ws/sync rejects missing or disallowed Origin with HTTP 403."""
+
+    ws_url = f"wss://{hostname}/ws/sync"
+    connect = _default_tls_connector if tls_connector is None else tls_connector
+    ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+    origin_header = f"Origin: {origin}\r\n" if origin is not None else ""
+    handshake = (
+        f"GET /ws/sync HTTP/1.1\r\n"
+        f"Host: {hostname}\r\n"
+        f"{origin_header}"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {ws_key}\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        "User-Agent: mcrctl-doctor/1\r\n"
+        "\r\n"
+    ).encode("ascii")
+
+    received = bytearray()
+    try:
+        with connect(hostname, 443, timeout) as conn:
+            conn.sendall(handshake)
+            while b"\r\n\r\n" not in received:
+                chunk = conn.recv(min(4096, MAX_UNITY_HEALTH_BYTES + 1 - len(received)))
+                if not chunk:
+                    break
+                received.extend(chunk)
+                if len(received) > MAX_UNITY_HEALTH_BYTES:
+                    _fail(
+                        "doctor_unity_sandbox_ws_origin_not_enforced",
+                        ws_url,
+                        "WebSocket rejection response exceeded the 16 KiB limit",
+                    )
+            header_block, separator, _ = bytes(received).partition(b"\r\n\r\n")
+            if not separator:
+                _fail(
+                    "doctor_unity_sandbox_ws_origin_not_enforced",
+                    ws_url,
+                    "WebSocket endpoint did not return a complete HTTP response for rejected Origin",
+                )
+            lines = header_block.decode("iso-8859-1", errors="replace").split("\r\n")
+            status_line = lines[0] if lines else ""
+            if not (status_line.startswith("HTTP/1.1 403") or status_line.startswith("HTTP/1.0 403")):
+                label = "missing Origin" if origin is None else f"Origin {origin}"
+                _fail(
+                    "doctor_unity_sandbox_ws_origin_not_enforced",
+                    ws_url,
+                    f"expected HTTP 403 for {label}, got: {status_line or 'empty'}",
+                )
+    except DoctorContractError:
+        raise
+    except (ssl.SSLError, TimeoutError, OSError) as exc:
+        _fail(
+            "doctor_unity_sandbox_ws_unavailable",
+            ws_url,
+            f"cannot test WebSocket /ws/sync Origin enforcement: {exc}",
         )
 
 
@@ -1608,6 +1675,7 @@ def doctor_toml_project(
     unity_health_probe=None,
     unity_web_probe=None,
     unity_ws_probe=None,
+    unity_ws_reject_probe=None,
     unity_redirect_probe=None,
     unity_tcp_probe=None,
     bevy_wasm_probe=None,
@@ -1627,6 +1695,8 @@ def doctor_toml_project(
         unity_web_probe = probe_unity_sandbox_web
     if unity_ws_probe is None:
         unity_ws_probe = probe_unity_sandbox_ws_sync
+    if unity_ws_reject_probe is None:
+        unity_ws_reject_probe = probe_unity_sandbox_ws_sync_rejected
     if unity_redirect_probe is None:
         unity_redirect_probe = probe_unity_sandbox_redirect
     if unity_tcp_probe is None:
@@ -1906,6 +1976,9 @@ def doctor_toml_project(
                 external_target_probe(external_host, external_port, timeout)
             if external_targets:
                 external_target_status = "healthy"
+        guard_ws_origin = (
+            lock["render_plan"]["adapter_revision"] in WS_SYNC_ORIGIN_GUARD_REVISIONS
+        )
         if lock["render_plan"]["adapter_revision"] in UNITY_SANDBOX_REVISIONS:
             unity_sandboxes = locked_unity_sandboxes(lock)
             if unity_sandboxes:
@@ -1926,6 +1999,17 @@ def doctor_toml_project(
                             unity_ws_probe(
                                 hostname,
                                 timeout=timeout,
+                            )
+                        if guard_ws_origin:
+                            unity_ws_reject_probe(
+                                hostname,
+                                timeout=timeout,
+                                origin=None,
+                            )
+                            unity_ws_reject_probe(
+                                hostname,
+                                timeout=timeout,
+                                origin="https://invalid.example",
                             )
                     if v3_unity:
                         expected_location = f"https://{sandbox['hostname']}/"
@@ -1960,6 +2044,17 @@ def doctor_toml_project(
                         hostname,
                         timeout=timeout,
                     )
+                    if guard_ws_origin:
+                        unity_ws_reject_probe(
+                            hostname,
+                            timeout=timeout,
+                            origin=None,
+                        )
+                        unity_ws_reject_probe(
+                            hostname,
+                            timeout=timeout,
+                            origin="https://invalid.example",
+                        )
                     bevy_wasm_probe(
                         f"https://{hostname}/{wasm_path}",
                         timeout=timeout,
