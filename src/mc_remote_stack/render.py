@@ -728,15 +728,15 @@ def _locked_composition_input(
 # (vps-server@14), compose@17 (vps-server@15), compose@18 (vps-server@16),
 # compose@19 (vps-server@17), compose@20 (vps-server@18), compose@21
 # (vps-server@19), compose@22 (vps-server@20), compose@23 (vps-server@21),
-# compose@24 (vps-server@22), and compose@25 (vps-server@23) render the public VPS;
-# compose@14 renders the home set.
+# compose@24 (vps-server@22), compose@25 (vps-server@23), and compose@26
+# (vps-server@24) render the public VPS; compose@14 renders the home set.
 PUBLIC_RENDERER_REVISIONS = frozenset(
-    {"13", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"}
+    {"13", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26"}
 )
 SUPPORTED_RENDERER_REVISIONS = PUBLIC_RENDERER_REVISIONS | {"14"}
 # Revisions that serve the fixed /candidates/ route beside the homepage.
 CANDIDATE_ROUTE_REVISIONS = frozenset(
-    {"15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"}
+    {"15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26"}
 )
 # Revisions that set every container clock; earlier ones stay on UTC.
 CONTAINER_TIME_ZONE = {
@@ -750,20 +750,22 @@ CONTAINER_TIME_ZONE = {
     "23": "Asia/Tokyo",
     "24": "Asia/Tokyo",
     "25": "Asia/Tokyo",
+    "26": "Asia/Tokyo",
 }
 # Revisions that serve extra Scratch/WireScope name pairs from public-routes@3.
-WEB_PAIR_REVISIONS = frozenset({"17", "18", "19", "20", "21", "22", "23", "24", "25"})
-PER_ORIGIN_TARGET_REVISIONS = frozenset({"19", "20", "21", "22", "23", "24", "25"})
-HEAP_ENV_REVISIONS = frozenset({"20", "21", "22", "23", "24", "25"})
+WEB_PAIR_REVISIONS = frozenset({"17", "18", "19", "20", "21", "22", "23", "24", "25", "26"})
+PER_ORIGIN_TARGET_REVISIONS = frozenset({"19", "20", "21", "22", "23", "24", "25", "26"})
+HEAP_ENV_REVISIONS = frozenset({"20", "21", "22", "23", "24", "25", "26"})
 # Revisions that give Geyser its own port over TCP and UDP. NetherNet signaling
 # needs TCP on the Geyser port, which Java already holds on 25565; earlier
 # revisions publish Geyser as UDP on the Java port number.
-GEYSER_PORT_REVISIONS = frozenset({"18", "19", "20", "21", "22", "23", "24", "25"})
-UNITY_SANDBOX_REVISIONS = frozenset({"21", "22", "23", "24", "25"})
-UNITY_SANDBOX_V2_REVISIONS = frozenset({"22", "23", "24", "25"})
-UNITY_SANDBOX_V3_REVISIONS = frozenset({"24", "25"})
-DUAL_LINE_REVISIONS = frozenset({"23", "24", "25"})
-BEVY_WEB_REVISIONS = frozenset({"25"})
+GEYSER_PORT_REVISIONS = frozenset({"18", "19", "20", "21", "22", "23", "24", "25", "26"})
+UNITY_SANDBOX_REVISIONS = frozenset({"21", "22", "23", "24", "25", "26"})
+UNITY_SANDBOX_V2_REVISIONS = frozenset({"22", "23", "24", "25", "26"})
+UNITY_SANDBOX_V3_REVISIONS = frozenset({"24", "25", "26"})
+DUAL_LINE_REVISIONS = frozenset({"23", "24", "25", "26"})
+BEVY_WEB_REVISIONS = frozenset({"25", "26"})
+WS_SYNC_ORIGIN_GUARD_REVISIONS = frozenset({"26"})
 MAX_BEVY_MANIFEST_BYTES = 256 * 1024
 MAX_BEVY_ASSET_COUNT = 512
 MAX_BEVY_TOTAL_BYTES = 128 * 1024 * 1024
@@ -804,6 +806,50 @@ def unity_sandbox_hostnames(sandbox: dict[str, Any]) -> list[str]:
         *sandbox["aliases"],
         *sandbox.get("redirect_aliases", []),
     ]
+
+
+# Strict TCP port 1..65535 without {n,m} quantifiers so Caddyfile never
+# mistakes braces inside a regex for placeholders.
+_WS_LOCAL_PORT_REGEX = (
+    r"(6553[0-5]|655[0-2][0-9]|65[0-4][0-9][0-9]|6[0-4][0-9][0-9][0-9]"
+    r"|[1-5][0-9][0-9][0-9][0-9]|[1-9][0-9]?[0-9]?[0-9]?)"
+)
+
+
+def _ws_sync_allowed_origin_regex(
+    unity_sandboxes: list[dict[str, Any]],
+    bevy_web: dict[str, Any] | None,
+) -> str:
+    """Return a Caddy RE2 regex matching allowed /ws/sync Origin header values."""
+
+    allowed_hosts: set[str] = set()
+    for sandbox in unity_sandboxes:
+        allowed_hosts.update(unity_sandbox_web_hostnames(sandbox))
+    if bevy_web is not None:
+        for route in bevy_web["routes"]:
+            allowed_hosts.add(route["hostname"])
+    local_origin = rf"http://(localhost|127\.0\.0\.1)(:{_WS_LOCAL_PORT_REGEX})?"
+    if not allowed_hosts:
+        return rf"^{local_origin}$"
+    escaped_hosts = "|".join(re.escape(host) for host in sorted(allowed_hosts))
+    return rf"^(https://({escaped_hosts})|{local_origin})$"
+
+
+def _render_ws_sync_origin_guard(sandbox_id: str, origin_regex: str) -> str:
+    """Render a Caddy handle block enforcing Origin allowlisting on /ws/sync."""
+
+    return (
+        "    @ws_sync path_regexp (?i)^/+ws/+sync(/.*)?$\n"
+        "    handle @ws_sync {\n"
+        f'        @allowed_ws_origin header_regexp Origin "{origin_regex}"\n'
+        "        handle @allowed_ws_origin {\n"
+        f"            reverse_proxy unity-sandbox-{sandbox_id}:8080\n"
+        "        }\n"
+        "        handle {\n"
+        '            respond "Forbidden" 403\n'
+        "        }\n"
+        "    }\n"
+    )
 
 
 def locked_unity_sandboxes(lock: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2190,12 +2236,23 @@ def _compose_public(
         for pair in extra_pairs
     )
     wirescope_domains = ", ".join(pair["wirescope"] for pair in pairs)
+    guard_ws_origin = revision in WS_SYNC_ORIGIN_GUARD_REVISIONS
+    ws_origin_regex = (
+        _ws_sync_allowed_origin_regex(unity_sandboxes, bevy_web) if guard_ws_origin else ""
+    )
     unity_sandbox_sites_parts: list[str] = []
     for sandbox in unity_sandboxes:
         web_hosts = ", ".join(unity_sandbox_web_hostnames(sandbox))
-        unity_sandbox_sites_parts.append(
-            f"\n{web_hosts} {{\n    reverse_proxy unity-sandbox-{sandbox['id']}:8080\n}}\n"
-        )
+        if guard_ws_origin:
+            guarded_ws = _render_ws_sync_origin_guard(sandbox["id"], ws_origin_regex)
+            unity_sandbox_sites_parts.append(
+                f"\n{web_hosts} {{\n{guarded_ws}    handle {{\n"
+                f"        reverse_proxy unity-sandbox-{sandbox['id']}:8080\n    }}\n}}\n"
+            )
+        else:
+            unity_sandbox_sites_parts.append(
+                f"\n{web_hosts} {{\n    reverse_proxy unity-sandbox-{sandbox['id']}:8080\n}}\n"
+            )
         redirect_hosts = unity_sandbox_redirect_hostnames(sandbox)
         if redirect_hosts:
             redirect_names = ", ".join(redirect_hosts)
@@ -2208,10 +2265,10 @@ def _compose_public(
         bevy_web_sites = "".join(
             f"""
 {route["hostname"]} {{
-    handle /ws/sync {{
+{_render_ws_sync_origin_guard(route["sandbox_id"], ws_origin_regex) if guard_ws_origin else f'''    handle /ws/sync {{
         reverse_proxy unity-sandbox-{route["sandbox_id"]}:8080
     }}
-    handle /healthz {{
+'''}    handle /healthz {{
         reverse_proxy unity-sandbox-{route["sandbox_id"]}:8080
     }}
     handle {{
