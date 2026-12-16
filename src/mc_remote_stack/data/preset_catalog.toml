@@ -3,7 +3,7 @@ schema_version = 1
 [preset_catalog]
 generator = "mcrctl-preset-catalog-v1"
 canonicalization = "jcs-rfc8785-v1"
-source_sha256 = "c3976d1f7869c95b70a4f066a58140c874c5448f404c8f6230dbb8880c5e1212"
+source_sha256 = "fea9dade877d8f0db7888b5cbcfa2f1af17e44d595ee4d3580fdcf6a988087a6"
 
 [[preset_catalog.presets]]
 ref = "classroom@1"
@@ -128,5 +128,14 @@ content_sha256 = "ff3b7f3b15ebfbfc3c3aa7215f4b61dd048065ebcdc1cf8aa1e745e931195f
 description = "McRemote 2400.0.0／Scratch 2400.2.0の公開VPSセット（2400.2／Paper 26.3 #262／Temurin 25.0.5+8）"
 status = "active"
 available_since = "2026-12-10"
+required_profile_capabilities = ["compose", "mcremote-auth-enforced", "mcremote-session-only", "paper", "persistent-world", "public-web", "scratch-runtime", "websocket-bridge", "wirescope-browser"]
+allowed_channels = ["beta", "stable"]
+
+[[preset_catalog.presets]]
+ref = "public-web-paper@22"
+content_sha256 = "184583795e4801c0516f952c57d5a2d7fe01886518f76af1d4c50840de1408e5"
+description = "McRemote 2400.3.0／Scratch 2400.2.0の公開VPSセット（2400.3／Paper 26.3 #262／Temurin 25.0.5+8）"
+status = "active"
+available_since = "2026-12-16"
 required_profile_capabilities = ["compose", "mcremote-auth-enforced", "mcremote-session-only", "paper", "persistent-world", "public-web", "scratch-runtime", "websocket-bridge", "wirescope-browser"]
 allowed_channels = ["beta", "stable"]
