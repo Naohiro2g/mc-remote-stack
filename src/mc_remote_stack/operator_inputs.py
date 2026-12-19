@@ -39,6 +39,8 @@ LTS_WEB_ADAPTER = "lts-web@1"
 LTS_WEB_PATH = "operator/lts-web/lts.toml"
 BEVY_WEB_ADAPTER = "bevy-web@1"
 BEVY_WEB_PATH = "operator/bevy-web/bevy.toml"
+HOMEPAGE_REDIRECTS_ADAPTER = "homepage-redirects@1"
+HOMEPAGE_REDIRECTS_PATH = "operator/homepage-redirects/redirects.toml"
 RESERVED_PUBLIC_PORTS = frozenset({80, 443, 19132})
 MAX_MOTD_SOURCE_BYTES = 4096
 MAX_MOTD_CHARACTERS = 256
@@ -49,11 +51,15 @@ MAX_NOTICE_HREF_CHARACTERS = 2048
 MAX_MINECRAFT_PLUGINS = 64
 MAX_UNITY_SANDBOXES = 8
 MAX_BEVY_WEB_ROUTES = 8
+MAX_HOMEPAGE_REDIRECTS = 32
+MAX_HOMEPAGE_REDIRECT_PATH_CHARACTERS = 256
+MAX_HOMEPAGE_REDIRECT_TARGET_CHARACTERS = MAX_NOTICE_HREF_CHARACTERS
 MAX_LABEL_CHARACTERS = 64
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 PLUGIN_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,126}\.jar$")
 BEVY_ARCHIVE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.zip$")
 BEVY_MANIFEST_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.json$")
+HOMEPAGE_REDIRECT_PATH = re.compile(r"^/(?:[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)$")
 SUPPORTED_ADAPTERS = frozenset(
     {
         MINECRAFT_MOTD_ADAPTER,
@@ -72,6 +78,7 @@ SUPPORTED_ADAPTERS = frozenset(
         UNITY_SANDBOXES_V3_ADAPTER,
         LTS_WEB_ADAPTER,
         BEVY_WEB_ADAPTER,
+        HOMEPAGE_REDIRECTS_ADAPTER,
     }
 )
 PUBLIC_ROUTE_KEYS = frozenset(
@@ -130,6 +137,8 @@ BEVY_WEB_KEYS = frozenset(
     }
 )
 BEVY_WEB_ROUTE_KEYS = frozenset({"hostname", "sandbox_id"})
+HOMEPAGE_REDIRECT_KEYS = frozenset({"path", "target", "status"})
+HOMEPAGE_REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
 CONNECTION_TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 DNS_NAME = re.compile(
     r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
@@ -1012,6 +1021,97 @@ def _parse_bevy_web(path: Path, source: bytes) -> dict[str, Any]:
     }
 
 
+def _parse_homepage_redirects(path: Path, source: bytes) -> dict[str, Any]:
+    """Validate declarative homepage path redirect entries."""
+
+    value = _parse_toml_document(path, source)
+    if set(value) != {"redirects"}:
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            "homepage-redirects@1 requires exactly the redirects array",
+        )
+    redirects = value["redirects"]
+    if not isinstance(redirects, list) or not redirects or len(redirects) > MAX_HOMEPAGE_REDIRECTS:
+        _fail(
+            "operator_input_parse_failed",
+            path,
+            f"redirects must contain 1 through {MAX_HOMEPAGE_REDIRECTS} entries",
+        )
+    normalized: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for index, entry in enumerate(redirects):
+        if not isinstance(entry, dict) or set(entry) != HOMEPAGE_REDIRECT_KEYS:
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"redirects[{index}] must contain exactly path, target, and status",
+            )
+        entry_path = entry["path"]
+        if not isinstance(entry_path, str):
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"redirects[{index}].path must be a relative homepage URL path",
+            )
+        if "secret://" in entry_path.casefold() or "${" in entry_path:
+            _fail(
+                "operator_input_secret_forbidden",
+                path,
+                f"redirects[{index}].path is a public route path and must not contain secret references",
+            )
+        if (
+            not entry_path
+            or len(entry_path) > MAX_HOMEPAGE_REDIRECT_PATH_CHARACTERS
+            or HOMEPAGE_REDIRECT_PATH.fullmatch(entry_path) is None
+            or any(segment in {".", ".."} for segment in entry_path.split("/")[1:])
+        ):
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"redirects[{index}].path must match /segment[/segment...] without dot segments",
+            )
+        folded = entry_path.casefold()
+        if folded == "/candidates" or folded.startswith("/candidates/"):
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"redirects[{index}].path collides with reserved /candidates route",
+            )
+        if folded in seen_paths:
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"duplicate homepage redirect path: {entry_path}",
+            )
+        seen_paths.add(folded)
+
+        target = _validate_https_origin(
+            entry["target"],
+            path=path,
+            field=f"redirects[{index}].target",
+        )
+        if any(char in target for char in ('"', "\\", "{", "}")):
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"redirects[{index}].target contains unsupported Caddyfile syntax characters",
+            )
+        status = entry["status"]
+        if (
+            isinstance(status, bool)
+            or not isinstance(status, int)
+            or status not in HOMEPAGE_REDIRECT_STATUSES
+        ):
+            _fail(
+                "operator_input_parse_failed",
+                path,
+                f"redirects[{index}].status must be one of 301, 302, 307, 308",
+            )
+        normalized.append({"path": entry_path, "target": target, "status": status})
+    return {"redirects": sorted(normalized, key=lambda item: item["path"])}
+
+
 def _parse_toml_document(path: Path, source: bytes) -> dict[str, Any]:
     if source.startswith(b"\xef\xbb\xbf"):
         _fail("operator_input_encoding_invalid", path, "UTF-8 BOM is forbidden")
@@ -1422,6 +1522,14 @@ def _parse_adapter(adapter: str, path: Path, relative_path: str) -> dict[str, An
                 f"{adapter} requires exact path {BEVY_WEB_PATH}",
             )
         return _parse_bevy_web(path, _read_source(path))
+    if adapter == HOMEPAGE_REDIRECTS_ADAPTER:
+        if relative_path != HOMEPAGE_REDIRECTS_PATH:
+            _fail(
+                "operator_input_path_invalid",
+                path,
+                f"{adapter} requires exact path {HOMEPAGE_REDIRECTS_PATH}",
+            )
+        return _parse_homepage_redirects(path, _read_source(path))
     if adapter == MINECRAFT_PLUGINS_ADAPTER:
         if relative_path != MINECRAFT_PLUGINS_PATH:
             _fail(
