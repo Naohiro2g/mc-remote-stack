@@ -58,7 +58,7 @@ docker compose ps
 `mcrctl` で管理する公開 VPS（マイクラ箱庭＋ホームページ＋Scratch＋Bridge＋WireScope）へ、1 つまたは複数の独立した `.NET箱庭`＋`Unity Webアプリ` コンテナを同居させます。
 
 - イメージは PaperMC プリセットに縛らず、`operator/unity-sandboxes/sandboxes.toml` に `@sha256:` で固定指定します（Phase 1 では互換性維持のため `unity-sandboxes` ロール名と `unity-sandbox-<id>` コンテナ名を継続利用し、12 月 1 日以降に汎用名へ整理します）。
-- 各コンテナは Docker 内部の `app` ネットワーク上で `--tcp-port 25575` として待ち受け、既存の Bridge から `.NET箱庭` のホスト名（`dotnet-sb.example.org` 等）で接続できます。`tcp_port` を省略した場合は外部非公開、`tcp_port`（例：LTS `25585`、最新版 `25586`）を指定した場合は `0.0.0.0:<tcp_port>:25575/tcp` で外部 TCP を公開します（ホストファイアウォール `ufw` と `mc-remote-docker-user` の許可が必要です）。
+- 各コンテナは Docker 内部の `app` ネットワーク上で `--tcp-port 25575` として待ち受け、既存の Bridge から `.NET箱庭` のホスト名（`dotnet-sb.example.org` 等）で接続できます。`tcp_port` を省略した場合は外部非公開、`tcp_port`（例：最新版 `25585`、LTS `25586`）を指定した場合は `0.0.0.0:<tcp_port>:25575/tcp` で外部 TCP を公開します（ホストファイアウォール `ufw` と `mc-remote-docker-user` の許可が必要です）。
 - `compose@22` 以降では各コンテナへリソース隔離上限（`mem_limit: 512m` / `memswap_limit: 512m`、`cpus: 0.5`、`pids_limit: 256`、`ulimits.nofile: 1024`、ログ `10m×3`、`restart: unless-stopped`）を標準設定します。
 - `unity-sandboxes@3`（`vps-server@22` / `compose@24`）では、Unity Webアプリ配信用の `hostname`（`unity-app*`）および移行用 `aliases`（旧名 `unity-sb*`）に加えて、`redirect_aliases`（`dotnet-sb*`）を指定できます。Caddy は `hostname`・`aliases` へ `reverse_proxy`（画面＋`/ws/sync`）し、`redirect_aliases` は `https://<hostname>{uri}` へ `302` 転送します。
 - 更新トラックを分ける場合（例：最新版と長期固定版 LTS）は、それぞれ独立したコンテナとして並記します。
@@ -71,7 +71,7 @@ docker compose ps
 mcrctl operator check --docker-context default
 ```
 
-作業用の一時ディレクトリへ `sandboxes.toml` と更新用の `targets.toml` を用意します。外部 TCP を公開する場合は `tcp_port`（例：LTS を `25585`、最新版を `25586`）を各 `[[sandboxes]]` へ指定し、内部専用にする場合は省略します（過去の構成 `vps-server@19`／`unity-sandboxes@1` は `tcp_port` 非対応、`vps-server@20`〜`@21`／`unity-sandboxes@2` は `redirect_aliases` 非対応）。
+作業用の一時ディレクトリへ `sandboxes.toml` と更新用の `targets.toml` を用意します。外部 TCP を公開する場合は `tcp_port`（例：最新版を `25585`、LTS を `25586`）を各 `[[sandboxes]]` へ指定し、内部専用にする場合は省略します（過去の構成 `vps-server@19`／`unity-sandboxes@1` は `tcp_port` 非対応、`vps-server@20`〜`@21`／`unity-sandboxes@2` は `redirect_aliases` 非対応）。
 
 ```sh
 REVIEW_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mc-remote-dotnet-sb.XXXXXX")"
@@ -81,7 +81,7 @@ id = "lts"
 hostname = "unity-app-lts.example.org"
 aliases = ["unity-sb-lts.example.org"]
 redirect_aliases = ["dotnet-sb-lts.example.org"]
-tcp_port = 25585
+tcp_port = 25586
 image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2321.2.0@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 [[sandboxes]]
@@ -89,7 +89,7 @@ id = "latest"
 hostname = "unity-app.example.org"
 aliases = ["unity-sb.example.org"]
 redirect_aliases = ["dotnet-sb.example.org"]
-tcp_port = 25586
+tcp_port = 25585
 image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:2400.0.0@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 EOF
 ```

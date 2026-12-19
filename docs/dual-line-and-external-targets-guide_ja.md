@@ -51,8 +51,8 @@
    | ホスト名 | 種別 | 向き先 | 用途 |
    | --- | --- | --- | --- |
    | `scratch-lts.<domain>` / `bridge-lts.<domain>` / `wirescope-lts.<domain>` | A / CNAME | 公開 VPS | LTS 系統 Web / Bridge / WireScope |
-   | `dotnet-sb.<domain>` | A / CNAME | 公開 VPS | 最新版 `2400` .NET箱庭サーバー（外 TCP `25586`） |
-   | `dotnet-sb-lts.<domain>` | A / CNAME | 公開 VPS | LTS `2321.2.0` .NET箱庭サーバー（外 TCP `25585`） |
+   | `dotnet-sb.<domain>` | A / CNAME | 公開 VPS | 最新版 `2400` .NET箱庭サーバー（外 TCP `25585`） |
+   | `dotnet-sb-lts.<domain>` | A / CNAME | 公開 VPS | LTS `2321.2.0` .NET箱庭サーバー（外 TCP `25586`） |
    | `unity-app.<domain>` | A / CNAME | 公開 VPS | 最新版 `2400` Unity Webアプリ（HTTPS `443`） |
    | `unity-app-lts.<domain>` | A / CNAME | 公開 VPS | LTS `2321.2.0` Unity Webアプリ（HTTPS `443`） |
    | `unity-sb.<domain>` | **CNAME** | `unity-app.<domain>` | 旧名維持（最新版・Unity Webアプリ） |
@@ -80,7 +80,7 @@ id = "lts"
 hostname = "unity-app-lts.mc-remote.example"
 aliases = ["unity-sb-lts.mc-remote.example"]
 redirect_aliases = ["dotnet-sb-lts.mc-remote.example"]
-tcp_port = 25585
+tcp_port = 25586
 image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2321.2.0@sha256:0737c28a1753847d8d1c4218a26561af083886def4457c2e3cd64d84f3c76828"
 
 [[sandboxes]]
@@ -88,7 +88,7 @@ id = "latest"
 hostname = "unity-app.mc-remote.example"
 aliases = ["unity-sb.mc-remote.example"]
 redirect_aliases = ["dotnet-sb.mc-remote.example"]
-tcp_port = 25586
+tcp_port = 25585
 image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2400.0.0rc1@sha256:e39109f0e3ff6bbc9ef2a0f4fb6048735817fa250a5226b404430ace52101097"
 ```
 
@@ -217,7 +217,7 @@ mcrctl doctor
 - `OK doctor lts-web=current`（`lts-web@1` 導入時）
 - `OK doctor external-targets=healthy count=<外部接続先数>`（外部ターゲット選択時）
 
-加えて、`mcrctl doctor` の TCP `hello` 検査は VPS ローカル `0.0.0.0` 宛てのため、VPS 外の端末から `dotnet-sb.<domain>:25586`（および旧名 `unity-sb.<domain>:25586`）と `dotnet-sb-lts.<domain>:25585`（および旧名 `unity-sb-lts.<domain>:25585`）へ token 無しの `hello` を送り、`auth_required` と `server.version` が返ることを確認します。
+加えて、`mcrctl doctor` の TCP `hello` 検査は VPS ローカル `0.0.0.0` 宛てのため、VPS 外の端末から `dotnet-sb.<domain>:25585`（および旧名 `unity-sb.<domain>:25585`）と `dotnet-sb-lts.<domain>:25586`（および旧名 `unity-sb-lts.<domain>:25586`）へ token 無しの `hello` を送り、`auth_required` と `server.version` が返ることを確認します。
 
 ### 失敗時のロールバック手順
 
