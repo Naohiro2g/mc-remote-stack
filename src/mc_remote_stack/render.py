@@ -15,10 +15,19 @@ from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
-from .operator_inputs import LTS_WEB_KEYS
+from .operator_inputs import (
+    HOMEPAGE_REDIRECT_KEYS,
+    HOMEPAGE_REDIRECT_PATH,
+    HOMEPAGE_REDIRECT_STATUSES,
+    LTS_WEB_KEYS,
+    MAX_HOMEPAGE_REDIRECT_PATH_CHARACTERS,
+    MAX_HOMEPAGE_REDIRECT_TARGET_CHARACTERS,
+    MAX_HOMEPAGE_REDIRECTS,
+)
 from .preset_registry import semantic_sha256
 from .render_modes import render_modes_equal, rendered_file_mode, set_render_modes
 from .resolver import inspect_lock, load_lock
@@ -190,6 +199,8 @@ def _allowed_public_input_roles(lock: dict[str, Any]) -> frozenset[str]:
         roles = roles | {"lts-web"}
     if revision in BEVY_WEB_REVISIONS:
         roles = roles | {"bevy-web"}
+    if revision in HOMEPAGE_REDIRECTS_REVISIONS:
+        roles = roles | {"homepage-redirects"}
     return roles
 
 
@@ -728,15 +739,16 @@ def _locked_composition_input(
 # (vps-server@14), compose@17 (vps-server@15), compose@18 (vps-server@16),
 # compose@19 (vps-server@17), compose@20 (vps-server@18), compose@21
 # (vps-server@19), compose@22 (vps-server@20), compose@23 (vps-server@21),
-# compose@24 (vps-server@22), compose@25 (vps-server@23), and compose@26
-# (vps-server@24) render the public VPS; compose@14 renders the home set.
+# compose@24 (vps-server@22), compose@25 (vps-server@23), compose@26
+# (vps-server@24), and compose@27 (vps-server@25) render the public VPS;
+# compose@14 renders the home set.
 PUBLIC_RENDERER_REVISIONS = frozenset(
-    {"13", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26"}
+    {"13", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"}
 )
 SUPPORTED_RENDERER_REVISIONS = PUBLIC_RENDERER_REVISIONS | {"14"}
 # Revisions that serve the fixed /candidates/ route beside the homepage.
 CANDIDATE_ROUTE_REVISIONS = frozenset(
-    {"15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26"}
+    {"15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"}
 )
 # Revisions that set every container clock; earlier ones stay on UTC.
 CONTAINER_TIME_ZONE = {
@@ -751,21 +763,27 @@ CONTAINER_TIME_ZONE = {
     "24": "Asia/Tokyo",
     "25": "Asia/Tokyo",
     "26": "Asia/Tokyo",
+    "27": "Asia/Tokyo",
 }
 # Revisions that serve extra Scratch/WireScope name pairs from public-routes@3.
-WEB_PAIR_REVISIONS = frozenset({"17", "18", "19", "20", "21", "22", "23", "24", "25", "26"})
-PER_ORIGIN_TARGET_REVISIONS = frozenset({"19", "20", "21", "22", "23", "24", "25", "26"})
-HEAP_ENV_REVISIONS = frozenset({"20", "21", "22", "23", "24", "25", "26"})
+WEB_PAIR_REVISIONS = frozenset({"17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"})
+PER_ORIGIN_TARGET_REVISIONS = frozenset(
+    {"19", "20", "21", "22", "23", "24", "25", "26", "27"}
+)
+HEAP_ENV_REVISIONS = frozenset({"20", "21", "22", "23", "24", "25", "26", "27"})
 # Revisions that give Geyser its own port over TCP and UDP. NetherNet signaling
 # needs TCP on the Geyser port, which Java already holds on 25565; earlier
 # revisions publish Geyser as UDP on the Java port number.
-GEYSER_PORT_REVISIONS = frozenset({"18", "19", "20", "21", "22", "23", "24", "25", "26"})
-UNITY_SANDBOX_REVISIONS = frozenset({"21", "22", "23", "24", "25", "26"})
-UNITY_SANDBOX_V2_REVISIONS = frozenset({"22", "23", "24", "25", "26"})
-UNITY_SANDBOX_V3_REVISIONS = frozenset({"24", "25", "26"})
-DUAL_LINE_REVISIONS = frozenset({"23", "24", "25", "26"})
-BEVY_WEB_REVISIONS = frozenset({"25", "26"})
-WS_SYNC_ORIGIN_GUARD_REVISIONS = frozenset({"26"})
+GEYSER_PORT_REVISIONS = frozenset(
+    {"18", "19", "20", "21", "22", "23", "24", "25", "26", "27"}
+)
+UNITY_SANDBOX_REVISIONS = frozenset({"21", "22", "23", "24", "25", "26", "27"})
+UNITY_SANDBOX_V2_REVISIONS = frozenset({"22", "23", "24", "25", "26", "27"})
+UNITY_SANDBOX_V3_REVISIONS = frozenset({"24", "25", "26", "27"})
+DUAL_LINE_REVISIONS = frozenset({"23", "24", "25", "26", "27"})
+BEVY_WEB_REVISIONS = frozenset({"25", "26", "27"})
+WS_SYNC_ORIGIN_GUARD_REVISIONS = frozenset({"26", "27"})
+HOMEPAGE_REDIRECTS_REVISIONS = frozenset({"27"})
 MAX_BEVY_MANIFEST_BYTES = 256 * 1024
 MAX_BEVY_ASSET_COUNT = 512
 MAX_BEVY_TOTAL_BYTES = 128 * 1024 * 1024
@@ -1113,6 +1131,155 @@ def _safe_bundle_asset_path(name: str, *, reason: str, label: str) -> PurePosixP
     ):
         _render_fail(reason, name, f"{label} asset path is unsafe")
     return path
+
+
+def locked_homepage_redirects(lock: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return validated homepage path redirects from a vps-server@25+ lock, if enabled."""
+
+    operator_inputs = lock["operator_inputs"]
+    if operator_inputs != lock["render_plan"]["operator_inputs"]:
+        _render_fail(
+            "render_plan_invalid",
+            "render_plan.operator_inputs",
+            "render plan operator inputs must exactly match the lock projection",
+        )
+    matches = [item for item in operator_inputs if item["role"] == "homepage-redirects"]
+    if not matches:
+        return []
+    revision = lock["render_plan"]["adapter_revision"]
+    if len(matches) != 1 or revision not in HOMEPAGE_REDIRECTS_REVISIONS:
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.homepage-redirects",
+            "homepage-redirects is supported once on compose@27 and later",
+        )
+    item = matches[0]
+    semantic = item["semantic"]
+    if (
+        item["adapter"] != "homepage-redirects@1"
+        or item["path"] != "operator/homepage-redirects/redirects.toml"
+        or item["semantic_sha256"] != semantic_sha256(semantic)
+    ):
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.homepage-redirects",
+            "locked homepage-redirects adapter identity or semantic digest is invalid",
+        )
+    if not isinstance(semantic, dict) or set(semantic) != {"redirects"}:
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.homepage-redirects.semantic",
+            "locked homepage-redirects does not contain the exact required keys",
+        )
+    redirects = semantic["redirects"]
+    if (
+        not isinstance(redirects, list)
+        or not redirects
+        or len(redirects) > MAX_HOMEPAGE_REDIRECTS
+    ):
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.homepage-redirects.semantic.redirects",
+            "locked homepage-redirects redirects must be a non-empty array",
+        )
+    seen_paths: set[str] = set()
+    validated: list[dict[str, Any]] = []
+    for entry in redirects:
+        if not isinstance(entry, dict) or set(entry) != HOMEPAGE_REDIRECT_KEYS:
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.homepage-redirects.semantic.redirects",
+                "locked homepage-redirects entry does not contain exact keys",
+            )
+        entry_path = entry["path"]
+        target = entry["target"]
+        status = entry["status"]
+        if (
+            not isinstance(entry_path, str)
+            or not entry_path
+            or len(entry_path) > MAX_HOMEPAGE_REDIRECT_PATH_CHARACTERS
+            or HOMEPAGE_REDIRECT_PATH.fullmatch(entry_path) is None
+            or any(segment in {".", ".."} for segment in entry_path.split("/")[1:])
+        ):
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.homepage-redirects.semantic.redirects",
+                "locked homepage-redirects path is invalid",
+            )
+        folded = entry_path.casefold()
+        if folded == "/candidates" or folded.startswith("/candidates/") or folded in seen_paths:
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.homepage-redirects.semantic.redirects",
+                "locked homepage-redirects path is duplicated or collides with /candidates",
+            )
+        seen_paths.add(folded)
+        if (
+            not isinstance(target, str)
+            or not target
+            or len(target) > MAX_HOMEPAGE_REDIRECT_TARGET_CHARACTERS
+            or "secret://" in target.casefold()
+            or "${" in target
+            or any(
+                char.isspace()
+                or ord(char) < 32
+                or ord(char) == 127
+                or char in {'"', "\\", "{", "}"}
+                for char in target
+            )
+        ):
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.homepage-redirects.semantic.redirects",
+                "locked homepage-redirects target URL is invalid",
+            )
+        parsed = urlsplit(target)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.homepage-redirects.semantic.redirects",
+                "locked homepage-redirects target must be a credential-free HTTPS URL",
+            )
+        if (
+            isinstance(status, bool)
+            or not isinstance(status, int)
+            or status not in HOMEPAGE_REDIRECT_STATUSES
+        ):
+            _render_fail(
+                "render_plan_invalid",
+                "operator_inputs.homepage-redirects.semantic.redirects",
+                "locked homepage-redirects status must be one of 301, 302, 307, 308",
+            )
+        validated.append(entry)
+    if [item["path"] for item in validated] != sorted(item["path"] for item in validated):
+        _render_fail(
+            "render_plan_invalid",
+            "operator_inputs.homepage-redirects.semantic.redirects",
+            "locked homepage-redirects must be sorted canonically by path",
+        )
+    return validated
+
+
+def _render_homepage_redirects(redirects: list[dict[str, Any]]) -> str:
+    """Render Caddy path-redirect handle blocks inside the homepage site block."""
+
+    blocks = []
+    for index, item in enumerate(redirects):
+        path = item["path"]
+        target = item["target"]
+        status = item["status"]
+        blocks.append(
+            f"    @homepage_redirect_{index} path {path} {path}/\n"
+            f"    handle @homepage_redirect_{index} {{\n"
+            f'        redir "{target}" {status}\n'
+            "    }\n"
+        )
+    return "".join(blocks)
 
 
 def locked_bevy_web(lock: dict[str, Any]) -> dict[str, Any] | None:
@@ -1807,6 +1974,9 @@ def _compose_public(
     dual_line = revision in DUAL_LINE_REVISIONS
     lts_web = locked_lts_web(lock) if dual_line else None
     bevy_web = locked_bevy_web(lock) if revision in BEVY_WEB_REVISIONS else None
+    homepage_redirects = (
+        locked_homepage_redirects(lock) if revision in HOMEPAGE_REDIRECTS_REVISIONS else []
+    )
     unity_sandboxes = (
         locked_unity_sandboxes(lock) if revision in UNITY_SANDBOX_REVISIONS else []
     )
@@ -2172,7 +2342,8 @@ def _compose_public(
                 "read_only": True,
             }
         )
-        homepage_site = """    handle_path /candidates/* {
+        homepage_redirect_blocks = _render_homepage_redirects(homepage_redirects)
+        homepage_site = f"""    handle_path /candidates/* {{
         root * /srv/candidates
         header X-Robots-Tag "noindex, nofollow"
         @zip path *.zip
@@ -2182,12 +2353,12 @@ def _compose_public(
         @whl path *.whl
         header @whl Content-Type "application/zip"
         file_server
-    }
-    handle {
+    }}
+{homepage_redirect_blocks}    handle {{
         root * /srv/homepage
         encode zstd gzip
         file_server
-    }"""
+    }}"""
     else:
         homepage_site = """    root * /srv/homepage
     encode zstd gzip

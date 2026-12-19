@@ -30,11 +30,17 @@ from .apply import (
 )
 from .artifacts import fetch_locked_artifacts
 from .doctor import doctor_toml_project, probe_protocol_hello
-from .operator_inputs import BEVY_WEB_PATH, LTS_WEB_PATH, UNITY_SANDBOXES_PATH
+from .operator_inputs import (
+    BEVY_WEB_PATH,
+    HOMEPAGE_REDIRECTS_PATH,
+    LTS_WEB_PATH,
+    UNITY_SANDBOXES_PATH,
+)
 from .preset_registry import load_profile
 from .render import (
     BEVY_WEB_REVISIONS,
     DUAL_LINE_REVISIONS,
+    HOMEPAGE_REDIRECTS_REVISIONS,
     UNITY_SANDBOX_REVISIONS,
     locked_bevy_web,
     render_toml_project,
@@ -307,6 +313,7 @@ OPTIONAL_OPERATOR_INPUT_PATHS = {
     "unity-sandboxes": UNITY_SANDBOXES_PATH,
     "lts-web": LTS_WEB_PATH,
     "bevy-web": BEVY_WEB_PATH,
+    "homepage-redirects": HOMEPAGE_REDIRECTS_PATH,
 }
 
 
@@ -570,6 +577,14 @@ def _validate_in_place_transition(
             allowed_additions.add("bevy-web")
         if source_inputs.get("bevy-web") == BEVY_WEB_PATH and "bevy-web" not in target_inputs:
             allowed_removals.add("bevy-web")
+    if target_render["adapter_revision"] in HOMEPAGE_REDIRECTS_REVISIONS:
+        if target_inputs.get("homepage-redirects") == HOMEPAGE_REDIRECTS_PATH:
+            allowed_additions.add("homepage-redirects")
+        if (
+            source_inputs.get("homepage-redirects") == HOMEPAGE_REDIRECTS_PATH
+            and "homepage-redirects" not in target_inputs
+        ):
+            allowed_removals.add("homepage-redirects")
     expected_retained = {
         role: path for role, path in source_inputs.items() if role not in allowed_removals
     }
