@@ -78,6 +78,8 @@ cp -a "$SOURCE_PROJECT/operator" "$NEXT_PROJECT/operator"
 
 周辺pluginは基本的に最新版に追従し、問題がないか確認します。リリース前後で検証工数が取れない場合などは、理由を残して実績のある版に留めてよいものとします。Geyserなどbuild単位で配布されるものはbuild番号まで確認し、今回の採用版とSHA-256を固定します。
 
+公開マイクラ箱庭（`sb`・`sb-lts`）における稼働中サーバー版向けの定例最新化は、SSOT `2026-12-19-03`（`00-hub/release-operations-responsibility-design_ja.md` §16）の3段階優先度に従います。(1) 最優先・随時単独追従：`Geyser-Spigot`／`Floodgate` は週次リリースや他変更の機会がなくても単独で追従します。(2) 準最優先・最新優先：`ViaVersion`／`ViaBackwards` は通常最新安定版を優先しつつ、Java 新版直後など接続互換のため必要な場合は snapshot 採用も判断できます（`block-versions` 制限は維持）。(3) 機会ベースの安定版最新化：`LuckPerms`／`WorldEdit`／`AdvancedPortals`／`DiscordSRV`／`ServerBackup` は保守機会ごとに最新安定版へ揃えます（明示的必要がない限り beta／SNAPSHOT は不採用）。新 Minecraft／Paper 系統への移行確認とは切り離し、適用時は `sb` で検証・SHA-256 固定した同一の JAR セットを外部 LTS（`sb-lts`）へも同期します。
+
 `vps-server@15`以降は、public routesの`[[web_pairs]]`に、同じセットで出すScratchとWireScopeの名前の組を足せます（4組まで）。どの組も同じBridgeとMinecraftへつなぎ、Scratchは同じ組のWireScopeを開きます。足す名前は、先にDNSでこのhostへ向けます。CaddyがTLSの証明書を取るためです。組が無いときは`web_pairs = []`と書きます。
 
 ```toml
@@ -98,7 +100,7 @@ bedrock:
   transport: nethernet
 ```
 
-公開サーバーで「大体、何でもつながる」構成を支える準必須4プラグイン（`Geyser`・`Floodgate`・`ViaVersion`・`ViaBackwards`）やその他周辺プラグインの公式ホームページ／ダウンロードページ一覧、`plugins.toml`の雛形、および`ViaVersion/config.yml`の`block-versions`設定テンプレートは[`examples/peripheral-plugins/`](../examples/peripheral-plugins/README_ja.md)にまとめています。各公式ページの注意書き（対応Minecraft版・Java版・JAR種別、Via系はHangarのSnapshot、LuckPermsは公式サイト）を確認した上でSHA-256を固定し、初回起動後はサーバーログに新規のエラーや警告が出ていないか確認してください。
+公開サーバーで「大体、何でもつながる」構成を支える準必須4プラグイン（`Geyser`・`Floodgate`・`ViaVersion`・`ViaBackwards`）やその他周辺プラグインの公式ホームページ／ダウンロードページ一覧、`plugins.toml`の雛形、および`ViaVersion/config.yml`の`block-versions`設定テンプレートは[`examples/peripheral-plugins/`](../examples/peripheral-plugins/README_ja.md)にまとめています。各公式ページの注意書き（対応Minecraft版・Java版・JAR種別、Via系は通常最新安定版を優先しつつ必要時にHangarのSnapshot、LuckPermsは公式サイト）を確認した上でSHA-256を固定し、初回起動後はサーバーログに新規のエラーや警告が出ていないか確認してください。
 
 `vps-server@18`／`compose@20`では、orderの`[minecraft]`に`heap = "3G"`を指定します。resolveしたlockにheapが固定され、Minecraft containerの`INIT_MEMORY`と`MEMORY`の両方へ出力されます。profileがこの値を要求するため、省略したorderはresolveできません。以前のprofile／renderer revisionは引き続き従来どおりです。
 

@@ -19,6 +19,16 @@ Java 版・統合版（Bedrock）を問わず幅広いバージョンの Minecra
 
 `plugins.core-4.toml`（[plugins.core-4.toml](plugins.core-4.toml)）はこの 4 本だけを並べる場合の最小テンプレートです。実際の `filename` と `sha256` は、導入時点で各公式ダウンロードページを確認して取得した実物の値へ置き換えてください。
 
+### 定例更新の優先度と同期方針（SSOT 2026-12-19-03）
+
+公開マイクラ箱庭（`sb`・`sb-lts`）で現在稼働中のサーバーバージョンに対応する周辺プラグインを更新する定例ルーチンは、SSOT `2026-12-19-03`（`00-hub/release-operations-responsibility-design_ja.md` §16）により次の 3 段階の優先度で運用します（詳細・両系統手順は [公開VPSの構築準備](../../docs/public-vps-preparation-guide_ja.md) および [2系列Web/Bridge並設と外部McRemote接続先の手順](../../docs/dual-line-and-external-targets-guide_ja.md) を参照）。
+
+1. **最優先・随時単独追従（`Geyser-Spigot`／`Floodgate`）**: 統合版の自動更新による接続不能を防ぐため、他変更や週次リリースの機会がなくても単独で最新版へ追従します。
+2. **準最優先・最新優先（`ViaVersion`／`ViaBackwards`）**: `Geyser`／`Floodgate` に次ぐ緊急度で最新優先とし、通常は最新安定版を優先しつつ Java 新版直後など必要な場合は snapshot 採用も判断します（後述の `block-versions` は維持）。
+3. **機会ベースの安定版最新化（`LuckPerms`／`WorldEdit`／`AdvancedPortals`／`DiscordSRV`／`ServerBackup`）**: 保守や公開 VPS 適用の機会ごとに現行サーバー版対応の最新安定版を確認・更新し、明示的な必要がない限り beta／SNAPSHOT は採用しません。
+
+本ルーチンは新 Paper 系統への本体移行調査とは切り離して運用し、差し替え時は `sb` で SHA-256 固定・起動確認した同一の検証済み JAR セットを外部 LTS（`sb-lts`）へも同期します。
+
 ---
 
 ## 2. 取得先ページ一覧（ホームページ・ダウンロードページ）
@@ -29,8 +39,8 @@ Java 版・統合版（Bedrock）を問わず幅広いバージョンの Minecra
 | --- | --- | --- | --- |
 | **Paper** | <https://papermc.io/> | <https://papermc.io/downloads/paper> | 対応 Minecraft 版・Java 版と最新 build 番号を確認する |
 | **Geyser・Floodgate** | <https://geysermc.org/> | <https://geysermc.org/download> | Paper 向け（Spigot 版）の最新 build を選ぶ。Geyser の設定例は後述 |
-| **ViaVersion** | <https://viaversion.com/> | <https://hangar.papermc.io/ViaVersion/ViaVersion/versions?channel=Snapshot> | 追従を早めるため Hangar の **Snapshot（`-SNAPSHOT`）** チャンネルを使う。対応 Minecraft / Java 版と Hangar 上の版名（`+実行番号`）を記録する |
-| **ViaBackwards** | <https://viaversion.com/> | <https://hangar.papermc.io/ViaVersion/ViaBackwards/versions?channel=Snapshot> | ViaVersion と揃えて Hangar の **Snapshot（`-SNAPSHOT`）** チャンネルから取得する |
+| **ViaVersion** | <https://viaversion.com/> | <https://hangar.papermc.io/ViaVersion/ViaVersion/versions?channel=Snapshot> | 通常は最新安定版（Release）を優先し、Java 新版直後など接続互換のため追従を急ぐ場合は Hangar の **Snapshot（`-SNAPSHOT`）** チャンネルも使う。対応 Minecraft / Java 版と Hangar 上の版名（`+実行番号`）を記録する |
+| **ViaBackwards** | <https://viaversion.com/> | <https://hangar.papermc.io/ViaVersion/ViaBackwards/versions?channel=Snapshot> | ViaVersion と揃えて通常は最新安定版を優先し、必要時は Hangar の **Snapshot（`-SNAPSHOT`）** チャンネルから取得する |
 | **LuckPerms** | <https://luckperms.net/> | <https://luckperms.net/download> | Modrinth 側は更新頻度が低いため **公式サイト（`luckperms.net`）の Bukkit 版** から取得する。後付け時は `mcr.online`/`mcr.offline` と `mcr.build.range`/`mcr.build.blocks` を合わせて設定する |
 | **WorldEdit** | <https://enginehub.org/worldedit> | <https://modrinth.com/plugin/worldedit/versions?l=bukkit> | Paper / Bukkit 向けの対応バージョンを確認する |
 | **AdvancedPortals** | <https://advancedportals.sekwah.com/> | <https://dev.bukkit.org/projects/advanced-portals/files> | BukkitDev の Files から **`-spigot.jar`** を選ぶ（`-legacy-spigot.jar` は Minecraft 1.13 未満用） |

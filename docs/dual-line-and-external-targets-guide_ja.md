@@ -60,6 +60,7 @@
 
 2. **有料 GAMEs 側の構築・移行（人間オペレーター作業）**:
    - 対象サーバーへワールド・LuckPerms DB・Paper・周辺プラグイン・対象版の McRemote プラグイン JAR を配置します。
+   - 稼働開始後の周辺プラグイン定例最新化は SSOT `2026-12-19-03`（`00-hub/release-operations-responsibility-design_ja.md` §16）および LTS のサーバー側保守（`2026-11-21-03`④）に従い、公開 VPS（`sb`）側で SHA-256 固定・起動検証した同一の JAR セットを外部 LTS（`sb-lts`）へも同期して揃えます（優先度と取得先は [公開VPSの構築準備](public-vps-preparation-guide_ja.md) および [examples/peripheral-plugins/README_ja.md](../examples/peripheral-plugins/README_ja.md) を参照）。
    - **McRemote の設定（`plugins/McRemote/config.yml`）**: `session-only`（認証必須）および公開 TCP ポート（例: `25575`）が有効で、外部（少なくとも公開 VPS）から TCP 接続できることを確認します。古い認証データは引き継がず、移行先では利用者に再ペアリングしてもらいます。
 
 ---

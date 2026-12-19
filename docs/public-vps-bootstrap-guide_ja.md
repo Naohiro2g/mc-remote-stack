@@ -36,6 +36,7 @@ preset収集（`release artifact／preset準備runbook`）が終わった直後�
 - preset: 収集で確定したexact preset refをそのまま採用するか、追加のrequestがあるか
 - notice: 対象releaseの製品側notice（あれば）と、既存projectの運用者notice（文言・リンク先を含む）を提示し、運用者noticeの継承／編集／追加／削除を確認する。製品noticeは別に表示される。編集範囲と一時ファイルの手順は[Scratchのお知らせ編集](scratch-notice-guide_ja.md)を参照する。
 - 引き継ぐworld内のplugin設定／DB（LuckPermsの権限設定等）を変更する必要が無いか
+- 周辺プラグイン（`minecraft-plugins`）: 稼働中サーバー版向けの定例最新化ルーチン（SSOT `2026-12-19-03` / `00-hub/release-operations-responsibility-design_ja.md` §16。`Geyser-Spigot`／`Floodgate` の随時単独追従、`ViaVersion`／`ViaBackwards` の準最優先最新追従、その他 5 本の機会ベース安定版最新化、外部 `sb-lts` への同一検証済み JAR セット同期）に基づき、今回の更新で `--replace-input "minecraft-plugins=..."` を差し替える対象の有無を確認する（新 Paper 系統の移行調査とは分離、取得先・手順は [周辺 plugin 構成テンプレート](../examples/peripheral-plugins/README_ja.md) を参照）
 - maintenance開始、停止許容時間
 
 稼働中projectの`mc-remote.toml`／`mc-remote.lock.toml`／`generated/`を、人間がその場で直接編集したり、Stack担当が`resolve`／`render`を単独実行したりしない。理由は`8. 稼働中projectへのresolve／render単独実行を避ける理由`を参照。typed inputの変更は、必ずproject外のreview用copyを編集し、`--replace-input`で渡す（`4. exact update planを作る`参照）。
