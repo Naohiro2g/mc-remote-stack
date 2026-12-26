@@ -1,6 +1,6 @@
-# 2 系列 Web/Bridge 並設と外部 McRemote 接続先の手順（`vps-server@22`）
+# 2 系列 Web/Bridge 並設と外部 McRemote 接続先の手順（`vps-server@25`）
 
-`vps-server@22`／`compose@24` では、1 台の公開 VPS 上で **最新版（`2400` 系・Scratch v2 契約）と LTS（`2321` 系・Scratch v1 契約）の 2 系列の Web/Bridge/WireScope** を並立させ、あわせて **有料 GAMEs 等の外部ホスト上で稼働する McRemote サーバー（TCP `25575` 等）へ公開 VPS の Bridge から中継** し、**.NET箱庭（`dotnet-sb*`）と Unity Webアプリ（`unity-app*`）の分離命名** に対応できます（`vps-server@21`／`compose@23` とも後方互換です）。
+`vps-server@25`／`compose@27` では、1 台の公開 VPS 上で **主系統（最新版）と LTS 系統の 2 系列の Web/Bridge/WireScope** を並立させ、あわせて **有料 GAMEs 等の外部ホスト上で稼働する McRemote サーバー（TCP `25575` 等）へ公開 VPS の Bridge から中継** し、**.NET箱庭（`dotnet-sb*`）と Unity Webアプリ（`unity-app*`）の分離命名**、`/ws/sync` Origin 制限、`homepage-redirects@1` のパス転送に対応できます（`vps-server@21`〜`@24` とも後方互換です）。
 
 通常の更新手順の全体像は [既存 Public VPS 更新手順](public-vps-bootstrap-guide_ja.md)、組ごとの接続先一覧の基本は [組別接続先の設定手順](scratch-connection-selections-guide_ja.md)、.NET箱庭・Unity Webアプリの単体・同居配備は [.NET箱庭とUnity Webアプリを配備する](unity-sandbox-deployment-guide_ja.md) を参照してください。
 
@@ -31,8 +31,9 @@
 - **主系統（`public-routes@3`＋`preset`）**:
   - `2400` 系プリセット（Scratch v2 契約・ID ルーティング対応 Bridge）を使うと、Renderer は `runtime/scratch.json`（および追加組 `runtime/web-pairs/<scratch>.json`）を **`schema_version: 2`（`default_target_id`＋`host`/`port`）** で生成し、Bridge 用に `runtime/bridge-targets.json` を書き出して **`BRIDGE_TARGETS_FILE`** で渡します（旧環境変数 `BRIDGE_SANDBOX_*` は設定しません）。
 - **並立 LTS 系統（任意・`operator/lts-web/lts.toml` / `lts-web@1`）**:
-  - `lts-web@1` を追加すると、別の `preset`（`2321` 系の公開済みプリセット）・別のホスト名 3 点セット（`scratch` / `bridge` / `wirescope`）・独自の `target_ids` / `default_target` で、独立した **`scratch-lts`**・**`bridge-lts`**・**`/srv/wirescope-lts`**・`runtime/scratch-lts.json` を同じ Compose と Caddy 上に構築します。
-  - `2321` 系プリセット（v1 契約）の LTS 系統では、従来どおり `schema_version: 1` と `BRIDGE_SANDBOX_ALLOWLIST` / `BRIDGE_SANDBOX_PORT=25575` を出力します。
+  - `lts-web@1` を追加すると、別の `preset`（主系統と同じ `2400` 系プリセットも、旧 `2321` 系プリセットも指定可能）・別のホスト名 3 点セット（`scratch` / `bridge` / `wirescope`）・独自の `target_ids` / `default_target` で、独立した **`scratch-lts`**・**`bridge-lts`**・**`/srv/wirescope-lts`**・`runtime/scratch-lts.json` を同じ Compose と Caddy 上に構築します。
+  - `2400` 系プリセット（v2 契約）の LTS 系統では、`runtime/scratch-lts.json` を **`schema_version: 2`（`default_target_id`＋`host`/`port`）** で生成し、Bridge 用に `runtime/bridge-lts-targets.json` を書き出して **`BRIDGE_TARGETS_FILE`** で渡します。旧 `2321` 系プリセット（v1 契約）では、従来どおり `schema_version: 1` と `BRIDGE_SANDBOX_ALLOWLIST` / `BRIDGE_SANDBOX_PORT=25575` を出力します。
+  - `lts.toml` に任意の **`[[notices]]`** を書くと、LTS 専用の運用者告知を `runtime/scratch-lts.json` へ出力します（省略時は `targets.toml` の `[[notices]]` を共有します）。リンク URL（`href`）は `#versions` などのページ内アンカー付き HTTPS URL を指定できます。
 - **.NET箱庭と Unity Webアプリの分離（`vps-server@22` / `compose@24` / `unity-sandboxes@3`）**:
   - `unity-sandboxes@3` では、Unity Webアプリ配信用の `hostname`（`unity-app*`）と旧名別名 `aliases`（`unity-sb*`）に加えて、`redirect_aliases`（`dotnet-sb*`）を指定できます。
   - Caddy は `hostname`・`aliases` に対してコンテナ `:8080` へ `reverse_proxy`（Unity Webアプリ＋`/ws/sync`）し、`redirect_aliases` に対しては `https://<hostname>{uri}` への **HTTP `302` リダイレクト** を返します。また `hostname`・`aliases`・`redirect_aliases` のすべてがコンテナの `app.aliases` に登録され、Bridge からの内部 TCP 接続をそのまま受けます。
@@ -51,10 +52,10 @@
    | ホスト名 | 種別 | 向き先 | 用途 |
    | --- | --- | --- | --- |
    | `scratch-lts.<domain>` / `bridge-lts.<domain>` / `wirescope-lts.<domain>` | A / CNAME | 公開 VPS | LTS 系統 Web / Bridge / WireScope |
-   | `dotnet-sb.<domain>` | A / CNAME | 公開 VPS | 最新版 `2400` .NET箱庭サーバー（外 TCP `25585`） |
-   | `dotnet-sb-lts.<domain>` | A / CNAME | 公開 VPS | LTS `2321.2.0` .NET箱庭サーバー（外 TCP `25586`） |
-   | `unity-app.<domain>` | A / CNAME | 公開 VPS | 最新版 `2400` Unity Webアプリ（HTTPS `443`） |
-   | `unity-app-lts.<domain>` | A / CNAME | 公開 VPS | LTS `2321.2.0` Unity Webアプリ（HTTPS `443`） |
+   | `dotnet-sb.<domain>` | A / CNAME | 公開 VPS | 最新版 .NET箱庭サーバー（外 TCP `25585`） |
+   | `dotnet-sb-lts.<domain>` | A / CNAME | 公開 VPS | LTS .NET箱庭サーバー（外 TCP `25586`） |
+   | `unity-app.<domain>` | A / CNAME | 公開 VPS | 最新版 Unity Webアプリ（HTTPS `443`） |
+   | `unity-app-lts.<domain>` | A / CNAME | 公開 VPS | LTS Unity Webアプリ（HTTPS `443`） |
    | `unity-sb.<domain>` | **CNAME** | `unity-app.<domain>` | 旧名維持（最新版・Unity Webアプリ） |
    | `unity-sb-lts.<domain>` | **CNAME** | `unity-app-lts.<domain>` | 旧名維持（LTS・Unity Webアプリ） |
 
@@ -69,11 +70,9 @@
 
 `operator/connection-targets/targets.toml`（`connection-targets@5`）では、各接続先の `host`（後方互換の `sandbox` も可）・`port`（既定 `25575`）・`external`（既定 `false`）と、主系統側の各 Scratch オリジンの選択肢 `[[selections]]` を定義します。major 版が異なるクライアントとサーバーは `hello` で拒否されるため、**組ごとに同じ系列（`2400` 同士または `2321` 同士）だけ** を並べます。
 
-### 3-1. 11 月中の予行演習・検証機通し（新名前倒し構成）
+### 3-1. `.NET箱庭` 入力例（`sandboxes.toml`、`unity-sandboxes@3`）
 
-11/28〜29 の検証機通しでは、`sandboxes.toml`（`unity-sandboxes@3`）および Caddy・DNS へ先行して新しい名前（`unity-app*` / `dotnet-sb*` ＋旧名 `unity-sb*`）を適用して確認できます。
-
-`operator/unity-sandboxes/sandboxes.toml`（`unity-sandboxes@3`、予行・本番共通の形）:
+`operator/unity-sandboxes/sandboxes.toml`（`unity-sandboxes@3`）では、最新版と LTS の 2 コンテナへそれぞれ `unity-app*` / 旧名 `unity-sb*` / `302` リダイレクト元 `dotnet-sb*` と外向き TCP ポート（最新版 `25585`・LTS `25586`）を割り当てます。
 
 ```toml
 [[sandboxes]]
@@ -82,7 +81,7 @@ hostname = "unity-app-lts.mc-remote.example"
 aliases = ["unity-sb-lts.mc-remote.example"]
 redirect_aliases = ["dotnet-sb-lts.mc-remote.example"]
 tcp_port = 25586
-image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2321.2.0@sha256:0737c28a1753847d8d1c4218a26561af083886def4457c2e3cd64d84f3c76828"
+image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2400.3.0@sha256:495effd6c847b7dfa025d9a2568532d624c611e09348161d4d8fda9f38ad26f7"
 
 [[sandboxes]]
 id = "latest"
@@ -90,12 +89,12 @@ hostname = "unity-app.mc-remote.example"
 aliases = ["unity-sb.mc-remote.example"]
 redirect_aliases = ["dotnet-sb.mc-remote.example"]
 tcp_port = 25585
-image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2400.0.0rc1@sha256:e39109f0e3ff6bbc9ef2a0f4fb6048735817fa250a5226b404430ace52101097"
+image = "ghcr.io/naohiro2g/mc-remote-unity-sandbox:v2400.3.0@sha256:495effd6c847b7dfa025d9a2568532d624c611e09348161d4d8fda9f38ad26f7"
 ```
 
-### 3-2. 12 月 1 日本番構成（主系統＝`2400.0.0` on 無印＋`-beta` 保険、LTS＝`2321` on `-lts`・GAMEs）
+### 3-2. 標準 2 系列構成の例（`-beta` 停止後・仮 LTS `2400.3` 系）
 
-本番切替時は、主系統の `routes.toml` へ `scratch`（主）と `scratch-beta`（`[[web_pairs]]` 保険）を並べ、主系統 `[[selections]]` の両方に `["stable", "dotnet-sb"]`（ここで `stable` が VPS の `sb`）、`lts.toml` 側を `-lts` ホスト群＋GAMEs `sb-lts`（`external = true`）＋`dotnet-sb-lts` へ切り替えます（接続先 ID もデビュー前に `dotnet-sb` / `dotnet-sb-lts` へ統一します）。
+主系統の追加組（`-beta` など）を停止した標準 2 系列構成では、`routes.toml` に **`web_pairs = []`** を明示し、`targets.toml` の `[[selections]]` を主 `scratch` 単独にします。`lts.toml` では `2400.3` 系の公開済みプリセット（`public-web-paper@22`）と LTS 専用の `[[notices]]` を指定します。
 
 `operator/public-routes/routes.toml`:
 
@@ -106,10 +105,7 @@ scratch = "scratch.mc-remote.example"
 bridge = "bridge.mc-remote.example"
 minecraft = "sb.mc-remote.example"
 wirescope = "wirescope.mc-remote.example"
-
-[[web_pairs]]
-scratch = "scratch-beta.mc-remote.example"
-wirescope = "wirescope-beta.mc-remote.example"
+web_pairs = []
 ```
 
 `operator/connection-targets/targets.toml`:
@@ -151,23 +147,30 @@ body = "今回の運用者お知らせを記入してください。"
 scratch = "scratch.mc-remote.example"
 target_ids = ["stable", "dotnet-sb"]
 default_target = "stable"
-
-[[selections]]
-scratch = "scratch-beta.mc-remote.example"
-target_ids = ["stable", "dotnet-sb"]
-default_target = "stable"
 ```
 
 `operator/lts-web/lts.toml`:
 
 ```toml
-preset = "public-web-paper@18"
+preset = "public-web-paper@22"
 scratch = "scratch-lts.mc-remote.example"
 bridge = "bridge-lts.mc-remote.example"
 wirescope = "wirescope-lts.mc-remote.example"
 target_ids = ["lts", "dotnet-sb-lts"]
 default_target = "lts"
+
+[[notices]]
+heading = "ここは仮 LTS（2400.3）です"
+body = "2026年12月27日に切り替えた仮のLTSです。2027年4月からの授業・講座には3月公開予定の正式なLTSをご利用ください。"
+href = "https://mc-remote.com/lts/#versions"
+label = "最新版とLTSについて"
 ```
+
+### 3-3. 追加組（`[[web_pairs]]` / `-beta` 等）を停止する際の注意点
+
+1. **入力ファイルを同時に整合させる**: `public-routes@3` では `web_pairs` キー自体が必須のため、行を削除するのではなく **`web_pairs = []`** と明示します。あわせて `connection-targets@5` の `[[selections]]` からも、停止する Scratch ホスト名のブロックを同時に削除します（配信中の主系統 Scratch origin と 1 対 1 一致が必須です）。
+2. **DNS レコードを apply 確認後に削除する**: `scratch-beta` / `wirescope-beta` は Caddyfile から外れた時点で HTTPS 応答が停止しますが、`sb-beta` のように DNS 別名だけで同一 TCP ポート（`25565`/`25575`）を向いているホスト名は Stack 管理外のため生 TCP 到達が残ります。apply 完了を確認したうえで、不要になった DNS レコード（`sb-beta`・`scratch-beta`・`wirescope-beta`、設定済みなら `bridge-beta`）を DNS 管理画面から削除します。
+3. **Caddy の既存証明書は手動削除不要**: `Caddyfile` から外れたホスト名の証明書は `caddy-data` ボリューム内で更新が停止し自然失効するため、ボリューム内ファイルの手動削除は不要です。
 
 ---
 
@@ -179,7 +182,7 @@ default_target = "lts"
 | --- | --- | --- | --- |
 | 1 | 事前準備（Stack 外・前日まで可） | DNS 反映（`sb` / `*-lts` / `dotnet-sb*` / `unity-app*` / 旧名 CNAME）、GAMEs 側 McRemote 稼働、対象 VPS へ事前 `docker pull`・Caddy 証明書取得・新規入力ファイルの review copy 作成 | 事前完了 |
 | 2 | メンテナンス開始・環境確認 | `mcrctl operator check` | 約 2 分 |
-| 3 | 更新計画生成と候補確認 | `mcrctl deployment update plan --to-profile vps-server@22 --to-preset "<2400 exact preset>" --replace-input ...`（生成物 `runtime/scratch*.json`・`bridge-targets.json`・`compose.yaml`・`Caddyfile` の `302` 転送を確認） | 約 5 分 |
+| 3 | 更新計画生成と候補確認 | `mcrctl deployment update plan --to-profile vps-server@25 --to-preset "<2400 exact preset>" --replace-input ...`（生成物 `runtime/scratch*.json`・`bridge*-targets.json`・`compose.yaml`・`Caddyfile` の `302` 転送・`/ws/sync` Origin 制限を確認） | 約 5 分 |
 | 4 | 更新適用と起動後 `doctor` | `mcrctl deployment update apply --plan-id "sha256:<ID>" --yes`（image pull・切替・起動待機・`doctor` まで実行） | 約 5〜10 分 |
 | 5 | `mcrctl doctor` 単体再確認＋外部疎通 | `OK doctor lts-web=current`、`OK doctor external-targets=healthy count=1`、`OK doctor unity-sandbox=healthy count=2`（`/healthz`・`GET /`・`wss://.../ws/sync`・`302` 転送・ローカル TCP `hello`）＋VPS 外からの TCP `hello`（`25585`/`25586`） | 約 7 分 |
 | 6 | 実ブラウザ・権限モード確認 | 両系列（`scratch`・`scratch-lts`）と `unity-app` / `unity-app-lts` / `dotnet-sb*` 302 転送／ペアリング／WireScope／お知らせ表示、および後述の `0600`/`0700` 確認 | 約 15 分 |
@@ -195,7 +198,7 @@ REVIEW_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mc-remote-dual.XXXXXX")"
 # $REVIEW_DIR/routes.toml, targets.toml, lts.toml, sandboxes.toml, plugins.toml を用意して確認する
 
 mcrctl deployment update plan \
-  --to-profile vps-server@22 \
+  --to-profile vps-server@25 \
   --to-preset "<対象2400 exact preset>" \
   --replace-input "public-routes=$REVIEW_DIR/routes.toml" \
   --replace-input "connection-targets=$REVIEW_DIR/targets.toml" \
@@ -204,7 +207,7 @@ mcrctl deployment update plan \
   --replace-input "minecraft-plugins=$REVIEW_DIR/plugins.toml"
 ```
 
-出力された `PLAN deployment-update id=sha256:...` を確認したら、候補ディレクトリ（`.mcrctl/updates/<id>/candidate/generated/`）内の `runtime/scratch.json`（`schema_version: 2`）、`runtime/scratch-lts.json`（`schema_version: 1`）、`runtime/bridge-targets.json`、`compose.yaml`（`bridge-lts` の `egress` と `minecraft` の `aliases`）、`Caddyfile`（`unity-app*`/`unity-sb*` の `reverse_proxy` と `dotnet-sb*` の `302` リダイレクト）を検査してから適用します。
+出力された `PLAN deployment-update id=sha256:...` を確認したら、候補ディレクトリ（`.mcrctl/updates/<id>/candidate/generated/`）内の `runtime/scratch.json`（`schema_version: 2`）、`runtime/scratch-lts.json`（`2400` 系プリセット時は `schema_version: 2`、旧 `2321` 系プリセット時は `schema_version: 1`）、`runtime/bridge-targets.json`（および `2400` 系 LTS 時は `runtime/bridge-lts-targets.json`）、`compose.yaml`（`bridge-lts` の `egress` と `minecraft` の `aliases`）、`Caddyfile`（`unity-app*`/`unity-sb*` の `reverse_proxy` と `/ws/sync` Origin 制限、`dotnet-sb*` の `302` リダイレクト）を検査してから適用します。
 
 ```sh
 PLAN_ID="sha256:<planが出力したID>"
@@ -212,8 +215,9 @@ mcrctl deployment update apply --plan-id "$PLAN_ID" --yes
 mcrctl doctor
 ```
 
-`mcrctl doctor` では、従来の行に加えて次の行が出力されます（`vps-server@22` では、各 `unity-app*` / `unity-sb*` の `/healthz`・`GET /`・`wss://.../ws/sync` ハンドシェイクと、各 `dotnet-sb*` の `302` リダイレクトも自動検証します）。
+`mcrctl doctor` では、従来の行に加えて次の行が出力されます（`vps-server@24` 以降では、各 `unity-app*` / `unity-sb*` の `/healthz`・`GET /`・`wss://.../ws/sync` ハンドシェイクと Origin 欠落/不許可 `403` 拒否、各 `dotnet-sb*` の `302` リダイレクトも自動検証します）。
 
+- `OK doctor scratch-runtime=current web-pairs=2`（`web_pairs = []`・`lts-web@1` 導入時の 2 系列構成）
 - `OK doctor unity-sandbox=healthy count=2`
 - `OK doctor lts-web=current`（`lts-web@1` 導入時）
 - `OK doctor external-targets=healthy count=<外部接続先数>`（外部ターゲット選択時）
